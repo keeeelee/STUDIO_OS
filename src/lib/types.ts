@@ -1,0 +1,230 @@
+export type IpStatus = 'Planning' | 'Active' | 'Paused' | 'Archived';
+export type ScriptStatus = 'Not Started' | 'Drafting' | 'Review' | 'Final';
+export type ProductionStatus =
+  | 'Idea'
+  | 'Planning'
+  | 'Scriptwriting'
+  | 'Pre-production'
+  | 'Production'
+  | 'Editing'
+  | 'Completed'
+  | 'Published';
+export type AnalysisStatus = 'Pending' | 'In Progress' | 'Analyzed';
+export type TrendStage =
+  | 'Emerging'
+  | 'Growing'
+  | 'Peak'
+  | 'Declining'
+  | 'Saturated';
+
+export interface Profile {
+  id: string;
+  display_name: string;
+  role_line: string;
+  preferences: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Ip {
+  id: string;
+  user_id: string;
+  name: string;
+  description: string;
+  genre: string;
+  target_audience: string;
+  core_premise: string;
+  tone_style: string;
+  worldbuilding: string;
+  recurring_format: string;
+  status: IpStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Character {
+  id: string;
+  user_id: string;
+  ip_id: string;
+  name: string;
+  description: string;
+  personality: string;
+  speech_style: string;
+  relationships: string;
+  background: string;
+  visual_reference: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Prompt {
+  id: string;
+  user_id: string;
+  ip_id: string | null;
+  title: string;
+  category: string;
+  content: string;
+  target_model: string;
+  tags: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Project {
+  id: string;
+  user_id: string;
+  ip_id: string | null;
+  title: string;
+  content_format: string;
+  platform: string;
+  concept: string;
+  script_status: ScriptStatus;
+  production_status: ProductionStatus;
+  planned_publish_date: string | null;
+  production_notes: string;
+  related_assets: string;
+  final_output_url: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Trend {
+  id: string;
+  user_id: string;
+  platform: string;
+  source_url: string;
+  title: string;
+  description: string;
+  published_date: string | null;
+  collected_date: string;
+  category: string;
+  keywords: string[];
+  views: number;
+  likes: number;
+  comments: number;
+  source_type: string;
+  analysis_status: AnalysisStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TrendAnalysis {
+  id: string;
+  user_id: string;
+  trend_id: string;
+  summary: string;
+  content_format: string;
+  opening_hook: string;
+  humor_type: string;
+  emotional_trigger: string;
+  target_audience: string;
+  trend_stage: string;
+  originality_notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PerformanceRecord {
+  id: string;
+  user_id: string;
+  project_id: string;
+  platform: string;
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  recorded_date: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface IpWithStats extends Ip {
+  character_count: number;
+  project_count: number;
+}
+
+export const IP_STATUSES: IpStatus[] = [
+  'Planning',
+  'Active',
+  'Paused',
+  'Archived',
+];
+export const PRODUCTION_STATUSES: ProductionStatus[] = [
+  'Idea',
+  'Planning',
+  'Scriptwriting',
+  'Pre-production',
+  'Production',
+  'Editing',
+  'Completed',
+  'Published',
+];
+export const SCRIPT_STATUSES: ScriptStatus[] = [
+  'Not Started',
+  'Drafting',
+  'Review',
+  'Final',
+];
+export const PLATFORMS = [
+  'YouTube',
+  'YouTube Shorts',
+  'Instagram Reels',
+  'TikTok',
+];
+export const CONTENT_FORMATS = [
+  'Sketch Comedy',
+  'Situational Comedy',
+  'POV',
+  'Lifestyle',
+  'Vlog',
+  'Interview',
+  'Documentary',
+  'Other',
+];
+export const PROMPT_CATEGORIES = [
+  'Idea Generation',
+  'Scriptwriting',
+  'Character Development',
+  'Worldbuilding',
+  'Trend Analysis',
+  'Title & Hook',
+  'Editing',
+  'Translation',
+  'Other',
+];
+export const TREND_STAGES: TrendStage[] = [
+  'Emerging',
+  'Growing',
+  'Peak',
+  'Declining',
+  'Saturated',
+];
+export const ANALYSIS_STATUSES: AnalysisStatus[] = [
+  'Pending',
+  'In Progress',
+  'Analyzed',
+];
+export const SOURCE_TYPES = [
+  'Manual',
+  'YouTube',
+  'TikTok',
+  'Instagram',
+  'X',
+  'Threads',
+  'Reddit',
+  'Google Trends',
+  'News',
+  'Web',
+];
+export const TREND_PLATFORMS = [
+  'YouTube',
+  'YouTube Shorts',
+  'TikTok',
+  'Instagram Reels',
+  'X',
+  'Threads',
+  'Reddit',
+  'Google Trends',
+  'News',
+  'Web',
+];
