@@ -1,4 +1,10 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import {
+  NavLink,
+  Outlet,
+  useNavigate,
+  useLocation,
+} from 'react-router-dom';
+import { useEffect, useRef } from 'react';
 import {
   LayoutDashboard,
   Boxes,
@@ -12,7 +18,7 @@ import {
   Clapperboard as Logo,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
-
+import { useUnsavedChanges } from '@/context/UnsavedChangesContext';
 const NAV = [
   { to: '/', label: '대시보드', icon: LayoutDashboard, end: true },
   { to: '/ips', label: 'IP 라이브러리', icon: Boxes },
@@ -27,7 +33,45 @@ const NAV = [
 export default function AppShell() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
+const {
+  hasUnsavedChanges,
+  confirmNavigation,
+} = useUnsavedChanges();
+const location = useLocation();
 
+const currentUrl = useRef(
+  `${location.pathname}${location.search}${location.hash}`
+);
+useEffect(() => {
+  currentUrl.current =
+    `${location.pathname}${location.search}${location.hash}`;
+}, [location.pathname, location.search, location.hash]);
+
+useEffect(() => {
+  if (!hasUnsavedChanges) return;
+
+  const handlePopState = () => {
+    if (!confirmNavigation()) {
+      window.history.pushState(
+        window.history.state,
+        '',
+        currentUrl.current
+      );
+    }
+  };
+
+  window.history.pushState(
+    window.history.state,
+    '',
+    currentUrl.current
+  );
+
+  window.addEventListener('popstate', handlePopState);
+
+  return () => {
+    window.removeEventListener('popstate', handlePopState);
+  };
+}, [hasUnsavedChanges, location.key, confirmNavigation]);
   return (
     <div className="min-h-screen flex bg-ink-950">
       <aside className="w-60 shrink-0 border-r border-line bg-ink-900 flex flex-col sticky top-0 h-screen">
@@ -46,6 +90,11 @@ export default function AppShell() {
               key={to}
               to={to}
               end={end}
+              onClick={(event) => {
+  if (!confirmNavigation()) {
+    event.preventDefault();
+  }
+}}
               className={({ isActive }) =>
                 `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
                   isActive
@@ -72,9 +121,11 @@ export default function AppShell() {
             </div>
             <button
               onClick={async () => {
-                await signOut();
-                navigate('/signin', { replace: true });
-              }}
+  if (!confirmNavigation()) return;
+
+  await signOut();
+  navigate('/signin', { replace: true });
+}}
               className="p-1.5 rounded-lg text-slate-500 hover:text-rose-300 hover:bg-ink-800 transition-colors"
               title="로그아웃"
             >

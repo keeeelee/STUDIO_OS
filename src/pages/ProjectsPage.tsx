@@ -13,6 +13,7 @@ import Modal from '@/components/Modal';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { Spinner, EmptyState, ErrorState, Toast } from '@/components/States';
 import { Field, StatusChip, PRODUCTION_STATUS_CHIP, SCRIPT_STATUS_CHIP } from '@/components/Field';
+import { useNavigate } from 'react-router-dom';
 
 interface ProjectForm {
   title: string;
@@ -43,6 +44,7 @@ const EMPTY_FORM: ProjectForm = {
 };
 
 export default function ProjectsPage() {
+  const navigate = useNavigate();
   const [projects, setProjects] = useState<Project[]>([]);
   const [ips, setIps] = useState<Pick<Ip, 'id' | 'name'>[]>([]);
   const [loading, setLoading] = useState(true);
@@ -268,7 +270,12 @@ export default function ProjectsPage() {
                   <div className="space-y-2">
                     {items.map((p) => (
                       <div key={p.id} className="card p-3.5">
-                        <h4 className="text-sm font-medium text-slate-100 leading-snug">{p.title}</h4>
+                        <button
+  onClick={() => navigate(`/projects/${p.id}`)}
+  className="text-left text-sm font-medium text-slate-100 leading-snug hover:text-accent transition-colors"
+>
+  {p.title}
+</button>
                         {(p.ip_id || p.platform) && (
                           <p className="mt-1 text-[11px] text-slate-500">
                             {[ipName(p.ip_id), p.platform].filter(Boolean).join(' · ')}
@@ -338,7 +345,14 @@ export default function ProjectsPage() {
               <tbody className="divide-y divide-line">
                 {filtered.map((p) => (
                   <tr key={p.id} className="hover:bg-ink-800/60 transition-colors">
-                    <td className="td font-medium text-slate-100">{p.title}</td>
+                    <td className="td">
+  <button
+    onClick={() => navigate(`/projects/${p.id}`)}
+    className="font-medium text-slate-100 hover:text-accent transition-colors"
+  >
+    {p.title}
+  </button>
+</td>
                     <td className="td">{ipName(p.ip_id) ?? '-'}</td>
                     <td className="td">
                       {[p.content_format, p.platform].filter(Boolean).join(' · ') || '-'}

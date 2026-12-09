@@ -88,6 +88,54 @@ export interface Project {
   updated_at: string;
 }
 
+export type ScriptBlock =
+  | {
+      id: string;
+      type: 'action';
+      text: string;
+    }
+  | {
+      id: string;
+      type: 'dialogue';
+      character: string;
+      text: string;
+      direction?: string;
+    };
+
+export interface ScriptScene {
+  id: string;
+  scene_number: number;
+  location: string;
+  time: string;
+  characters: string[];
+  blocks: ScriptBlock[];
+}
+
+export interface ScriptContent {
+  scenes: ScriptScene[];
+}
+
+export interface Script {
+  id: string;
+  user_id: string;
+  project_id: string;
+  title: string;
+  content: ScriptContent;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScriptVersion {
+  id: string;
+  user_id: string;
+  script_id: string;
+  version_number: number;
+  title: string;
+  content: ScriptContent;
+  change_note: string;
+  created_at: string;
+}
+
 export interface Trend {
   id: string;
   user_id: string;

@@ -11,7 +11,8 @@ import ProjectsPage from '@/pages/ProjectsPage';
 import TrendsPage from '@/pages/TrendsPage';
 import InsightsPage from '@/pages/InsightsPage';
 import SettingsPage from '@/pages/SettingsPage';
-
+import ScriptWorkspacePage from '@/pages/ScriptWorkspacePage';
+import { UnsavedChangesProvider } from '@/context/UnsavedChangesContext';
 function AppRoutes() {
   const { session, loading } = useAuth();
 
@@ -41,6 +42,7 @@ function AppRoutes() {
         <Route path="/characters" element={<CharactersPage />} />
         <Route path="/prompts" element={<PromptsPage />} />
         <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/projects/:projectId" element={<ScriptWorkspacePage />} />
         <Route path="/trends" element={<TrendsPage />} />
         <Route path="/insights" element={<InsightsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
@@ -50,10 +52,14 @@ function AppRoutes() {
   );
 }
 
+
 export default function App() {
   return (
     <AuthProvider>
-      <AppRoutes />
+      <UnsavedChangesProvider>
+        <AppRoutes />
+      </UnsavedChangesProvider>
     </AuthProvider>
   );
 }
+
