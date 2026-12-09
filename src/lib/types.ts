@@ -136,6 +136,56 @@ export interface ScriptVersion {
   created_at: string;
 }
 
+export interface ProductionLocation {
+  id: string;
+  name: string;
+  scene_ids: string[];
+  address: string;
+  memo: string;
+}
+
+export interface ProductionSchedule {
+  id: string;
+  date: string;
+  start_time: string;
+  end_time: string;
+  location_id: string;
+  scene_ids: string[];
+  memo: string;
+}
+
+export interface ProductionSheet {
+  id: string;
+  user_id: string;
+  project_id: string;
+  locations: ProductionLocation[];
+  schedule: ProductionSchedule[];
+  created_at: string;
+  updated_at: string;
+}
+
+export type ProductionItemType =
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'music'
+  | 'other'
+  | 'prop'
+  | 'equipment';
+
+export interface ProductionItem {
+  id: string;
+  user_id: string;
+  sheet_id: string;
+  item_type: ProductionItemType;
+  name: string;
+  quantity: number;
+  memo: string;
+  is_completed: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Trend {
   id: string;
   user_id: string;

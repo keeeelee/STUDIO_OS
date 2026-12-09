@@ -21,13 +21,16 @@ import {
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type {
-    Character,
+  Character,
   Project,
   Script,
   ScriptBlock,
   ScriptContent,
   ScriptScene,
   ScriptVersion,
+  ProductionSheet,
+  ProductionItem,
+  ProductionSchedule,
 } from '@/lib/types';
 import { useUnsavedChanges } from '@/context/UnsavedChangesContext';
 function createId() {
@@ -87,6 +90,21 @@ export default function ScriptWorkspacePage() {
   const [versions, setVersions] = useState<ScriptVersion[]>([]);
   const [savedSnapshot, setSavedSnapshot] = useState('');
 const [characters, setCharacters] = useState<Character[]>([]);
+const [activeTab, setActiveTab] = useState<'script' | 'production'>('script');
+const [productionSheet, setProductionSheet] =
+  useState<ProductionSheet | null>(null);
+
+const [productionItems, setProductionItems] =
+  useState<ProductionItem[]>([]);
+
+const [productionLoading, setProductionLoading] = useState(false);
+const [productionSaving, setProductionSaving] = useState(false);
+const [newLocationName, setNewLocationName] = useState('');
+const [newLocationAddress, setNewLocationAddress] = useState('');
+const [newProductionItemName, setNewProductionItemName] = useState('');
+const [newProductionItemType, setNewProductionItemType] = useState<
+  'image' | 'video' | 'audio' | 'music' | 'other' | 'prop' | 'equipment'
+>('image');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [creatingVersion, setCreatingVersion] = useState(false);
@@ -197,6 +215,317 @@ useEffect(() => {
     setVersions((data ?? []) as ScriptVersion[]);
   }, []);
 
+const loadProductionData = useCallback(async (currentProjectId: string) => {
+  setProductionLoading(true);
+
+  try {
+    const { data: sheetData, error: sheetError } = await supabase
+      .from('production_sheets')
+      .select('*')
+      .eq('project_id', currentProjectId)
+      .maybeSingle();
+
+    if (sheetError) throw sheetError;
+
+    let loadedSheet: ProductionSheet;
+
+        if (sheetData) {
+      loadedSheet = sheetData as ProductionSheet;
+    } else {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError) throw userError;
+      if (!user) throw new Error('로그인이 필요합니다.');
+
+      const { data: newSheet, error: insertError } = await supabase
+        .from('production_sheets')
+        .insert({
+          user_id: user.id,
+          project_id: currentProjectId,
+          locations: [],
+          schedule: [],
+        })
+        .select('*')
+        .single();
+
+      if (insertError) throw insertError;
+
+      loadedSheet = newSheet as ProductionSheet;
+    }
+
+    const { data: itemData, error: itemError } = await supabase
+      .from('production_items')
+      .select('*')
+      .eq('sheet_id', loadedSheet.id)
+      .order('created_at', { ascending: true });
+
+    if (itemError) throw itemError;
+
+    setProductionItems((itemData ?? []) as ProductionItem[]);
+        setProductionSheet(loadedSheet);
+  } catch (err) {
+    console.error('제작 준비 데이터 로딩 실패:', err);
+    throw err;
+  } finally {
+    setProductionLoading(false);
+  }
+}, []);
+function addProductionLocation() {
+  if (!productionSheet || !newLocationName.trim()) return;
+
+  const newLocation = {
+    id: createId(),
+    name: newLocationName.trim(),
+    scene_ids: [],
+    address: newLocationAddress.trim(),
+    memo: '',
+  };
+
+  setProductionSheet((current) =>
+    current
+      ? {
+          ...current,
+          locations: [...current.locations, newLocation],
+        }
+      : current
+  );
+
+  setNewLocationName('');
+  setNewLocationAddress('');
+}
+function addProductionSchedule() {
+  if (!productionSheet) return;
+
+  const newSchedule = {
+    id: createId(),
+    date: '',
+    start_time: '',
+    end_time: '',
+    location_id: '',
+    scene_ids: [],
+    memo: '',
+  };
+
+  setProductionSheet((current) =>
+    current
+      ? {
+          ...current,
+          schedule: [...current.schedule, newSchedule],
+        }
+      : current
+  );
+}
+
+function updateProductionSchedule(
+  scheduleId: string,
+  changes: Partial<ProductionSchedule>
+) {
+  setProductionSheet((current) =>
+    current
+      ? {
+          ...current,
+          schedule: current.schedule.map((item) =>
+            item.id === scheduleId
+              ? { ...item, ...changes }
+              : item
+          ),
+        }
+      : current
+  );
+}
+
+function deleteProductionSchedule(scheduleId: string) {
+  const confirmed = window.confirm('이 제작 일정을을 삭제할까요?');
+  if (!confirmed) return;
+
+  setProductionSheet((current) =>
+    current
+      ? {
+          ...current,
+          schedule: current.schedule.filter(
+            (item) => item.id !== scheduleId
+          ),
+        }
+      : current
+  );
+}
+function updateProductionLocation(
+  locationId: string,
+  changes: Partial<{
+    name: string;
+    address: string;
+    memo: string;
+    scene_ids: string[];
+  }>
+) {
+  setProductionSheet((current) =>
+    current
+      ? {
+          ...current,
+          locations: current.locations.map((location) =>
+            location.id === locationId
+              ? { ...location, ...changes }
+              : location
+          ),
+        }
+      : current
+  );
+}
+
+function deleteProductionLocation(locationId: string) {
+  const confirmed = window.confirm('이 배경·공간를 삭제할까요?');
+  if (!confirmed) return;
+
+  setProductionSheet((current) =>
+    current
+      ? {
+          ...current,
+          locations: current.locations.filter(
+            (location) => location.id !== locationId
+          ),
+          schedule: current.schedule.map((item) =>
+            item.location_id === locationId
+              ? { ...item, location_id: '' }
+              : item
+          ),
+        }
+      : current
+  );
+}
+
+async function saveProductionSheet() {
+  if (!productionSheet || productionSaving) return;
+
+  setProductionSaving(true);
+  setError(null);
+  setMessage(null);
+
+  try {
+    const { error: saveError } = await supabase
+      .from('production_sheets')
+      .update({
+        locations: productionSheet.locations,
+        schedule: productionSheet.schedule,
+      })
+      .eq('id', productionSheet.id);
+
+    if (saveError) throw saveError;
+
+    setMessage('제작 준비 정보가 저장되었습니다.');
+  } catch (err) {
+    setError(`제작 준비 정보 저장 실패: ${getErrorMessage(err)}`);
+  } finally {
+    setProductionSaving(false);
+  }
+}
+
+async function addProductionItem(
+  itemType: 'image' | 'video' | 'audio' | 'music' | 'other' | 'prop' | 'equipment',
+  name: string
+) {
+  if (!productionSheet || !name.trim()) return;
+
+  setProductionSaving(true);
+  setError(null);
+
+  try {
+    const {
+      data: { user },
+      error: userError,
+    } = await supabase.auth.getUser();
+
+    if (userError) throw userError;
+    if (!user) throw new Error('로그인이 필요합니다.');
+
+    const { data, error: insertError } = await supabase
+      .from('production_items')
+      .insert({
+        user_id: user.id,
+        sheet_id: productionSheet.id,
+        item_type: itemType,
+        name: name.trim(),
+        quantity: 1,
+        memo: '',
+        is_completed: false,
+      })
+      .select('*')
+      .single();
+
+    if (insertError) throw insertError;
+
+    setProductionItems((current) => [
+      ...current,
+      data as ProductionItem,
+    ]);
+
+    setMessage('에셋이 추가되었습니다.');
+  } catch (err) {
+    setError(`항목 추가 실패: ${getErrorMessage(err)}`);
+  } finally {
+    setProductionSaving(false);
+  }
+}
+
+async function updateProductionItem(
+  itemId: string,
+  changes: Partial<
+    Pick<
+      ProductionItem,
+      'name' | 'quantity' | 'memo' | 'is_completed' | 'item_type'
+    >
+  >
+) {
+  setError(null);
+
+  try {
+    const { error: updateError } = await supabase
+      .from('production_items')
+      .update(changes)
+      .eq('id', itemId);
+
+    if (updateError) throw updateError;
+
+    setProductionItems((current) =>
+      current.map((item) =>
+        item.id === itemId ? { ...item, ...changes } : item
+      )
+    );
+  } catch (err) {
+    setError(`항목 수정 실패: ${getErrorMessage(err)}`);
+  }
+}
+
+async function deleteProductionItem(itemId: string) {
+  const confirmed = window.confirm(
+    '이 에셋을 삭제할까요?'
+  );
+
+  if (!confirmed) return;
+
+  setError(null);
+
+  try {
+    const { error: deleteError } = await supabase
+      .from('production_items')
+      .delete()
+      .eq('id', itemId);
+
+    if (deleteError) throw deleteError;
+
+    setProductionItems((current) =>
+      current.filter((item) => item.id !== itemId)
+    );
+
+    setMessage('에셋이 삭제되었습니다.');
+  } catch (err) {
+    setError(`항목 삭제 실패: ${getErrorMessage(err)}`);
+  }
+}
+
+
   const loadWorkspace = useCallback(async () => {
     if (!projectId) {
       setError('프로젝트 ID가 없습니다.');
@@ -218,7 +547,7 @@ useEffect(() => {
 
       const loadedProject = projectData as Project;
       setProject(loadedProject);
-
+await loadProductionData(loadedProject.id);
 const { data: characterData, error: characterError } = await supabase
   .from('characters')
   .select('*')
@@ -240,12 +569,22 @@ setCharacters((characterData ?? []) as Character[]);
 
       if (scriptData) {
         loadedScript = scriptData as unknown as Script;
+     
       } else {
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (userError) throw userError;
+        if (!user) throw new Error('로그인이 필요합니다.');
+
         const { data: newScript, error: insertError } = await supabase
           .from('scripts')
           .insert({
+            user_id: user.id,
             project_id: projectId,
-            title: `${loadedProject.title} 대본`,
+            title: loadedProject.title,
             content: { scenes: [] },
           })
           .select('*')
@@ -276,7 +615,7 @@ setSavedSnapshot(
     } finally {
       setLoading(false);
     }
-  }, [projectId, loadVersions]);
+}, [projectId, loadVersions, loadProductionData]);
 
   useEffect(() => {
     void loadWorkspace();
@@ -517,8 +856,16 @@ setMessage('대본이 저장되었습니다.');
     }
   }
 
+
 async function createVersion() {
   if (!script || saveInProgress.current) return;
+
+  const changeNote = window.prompt(
+    '이번 버전의 변경 내용을 입력해 주세요.',
+    '대본 버전 저장'
+  );
+
+  if (changeNote === null) return;
 
   if (autoSaveTimer.current) {
     clearTimeout(autoSaveTimer.current);
@@ -526,17 +873,9 @@ async function createVersion() {
   }
 
   saveInProgress.current = true;
-
-    const changeNote = window.prompt(
-      '이번 버전의 변경 내용을 입력해 주세요.',
-      '대본 버전 저장'
-    );
-
-    if (changeNote === null) return;
-
-    setCreatingVersion(true);
-    setError(null);
-    setMessage(null);
+  setCreatingVersion(true);
+  setError(null);
+  setMessage(null);
 
     try {
       const { data: savedScript, error: saveError } = await supabase
@@ -725,18 +1064,23 @@ onClick={() => {
                   : '자동 저장 실패'}
             </span>
           )}
-          <button
-            onClick={() => void saveScript()}
-            disabled={saving || creatingVersion}
-            className="btn-primary flex items-center gap-2 disabled:opacity-50"
-          >
-            {saving ? (
-              <Loader2 size={15} className="animate-spin" />
-            ) : (
-              <Save size={15} />
-            )}
-            저장
-          </button>
+                   {activeTab === 'script' && (
+            <>
+              {/* 기존 버전 생성 및 자동 저장 상태 영역은 그대로 유지 */}
+              <button
+                onClick={() => void saveScript()}
+                disabled={saving || creatingVersion}
+                className="btn-primary flex items-center gap-2 disabled:opacity-50"
+              >
+                {saving ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <Save size={15} />
+                )}
+                저장
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -751,7 +1095,34 @@ onClick={() => {
           {message}
         </div>
       )}
+<div className="flex gap-2 border-b border-line pb-3">
+  <button
+    onClick={() => setActiveTab('script')}
+    className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+      activeTab === 'script'
+        ? 'bg-accent text-white'
+        : 'text-slate-400 hover:bg-ink-800 hover:text-white'
+    }`}
+  >
+    <FileText size={15} className="mr-2 inline" />
+    대본 편집
+  </button>
 
+  <button
+    onClick={() => setActiveTab('production')}
+    className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+      activeTab === 'production'
+        ? 'bg-accent text-white'
+        : 'text-slate-400 hover:bg-ink-800 hover:text-white'
+    }`}
+  >
+    <MapPin size={15} className="mr-2 inline" />
+    제작 준비
+  </button>
+</div>
+
+{activeTab === 'script' && (
+  <>
       {showVersions && (
         <section className="card p-5 space-y-4">
           <div className="flex items-center justify-between">
@@ -1149,6 +1520,442 @@ onClick={() => {
           대본 저장
         </button>
       </div>
+        </>
+)}
+
+{activeTab === 'production' && (
+  <section className="space-y-5">
+    <div className="card space-y-4 p-6">
+      <div className="flex items-center justify-between">
+        <div>
+         <h2 className="text-lg font-semibold text-slate-100">
+  장면별 배경·공간 설정
+</h2>
+<p className="mt-1 text-sm text-slate-500">
+  각 장면에 필요한 배경과 공간의 시각적 콘셉트를 관리합니다.
+</p>
+        </div>
+        <span className="text-xs text-slate-400">
+          {productionSheet?.locations.length ?? 0}개 장소
+        </span>
+      </div>
+
+      {productionLoading ? (
+        <div className="flex justify-center py-8">
+          <Loader2 className="animate-spin text-accent" size={24} />
+        </div>
+      ) : (
+        <>
+          <div className="grid gap-3 md:grid-cols-2">
+           <input
+  value={newLocationName}
+  onChange={(e) => setNewLocationName(e.target.value)}
+  placeholder="배경·공간 이름"
+  className="input w-full"
+/>
+            <input
+              value={newLocationAddress}
+              onChange={(e) => setNewLocationAddress(e.target.value)}
+              placeholder="참고 링크 또는 공간 정보 (선택)"
+              className="input w-full"
+            />
+          </div>
+
+          <button
+            onClick={addProductionLocation}
+            disabled={!newLocationName.trim()}
+            className="btn-primary flex items-center gap-2 disabled:opacity-50"
+          >
+            <Plus size={15} />
+            장소 추가
+          </button>
+
+          {productionSheet?.locations.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-line py-10 text-center">
+              <MapPin className="mx-auto mb-2 text-slate-500" size={25} />
+              <p className="text-sm text-slate-400">
+                등록된 배경·공간이 없습니다.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {productionSheet?.locations.map((location) => (
+                <div
+                  key={location.id}
+                  className="rounded-lg border border-line bg-ink-900/50 p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-3">
+                      <input
+                        value={location.name}
+                        onChange={(e) =>
+                          updateProductionLocation(location.id, {
+                            name: e.target.value,
+                          })
+                        }
+                        placeholder="장소명"
+                        className="input w-full font-medium"
+                      />
+                      <input
+                        value={location.address}
+                        onChange={(e) =>
+                          updateProductionLocation(location.id, {
+                            address: e.target.value,
+                          })
+                        }
+                        placeholder="참고 링크 또는 공간 정보"
+                        className="input w-full text-sm"
+                      />
+                      <textarea
+                        value={location.memo}
+                        onChange={(e) =>
+                          updateProductionLocation(location.id, {
+                            memo: e.target.value,
+                          })
+                        }
+                        placeholder="배경 분위기, 조명, 색감, 구도 등 시각적 설명"
+                        rows={2}
+                        className="input w-full resize-y text-sm"
+                      />
+                    </div>
+
+                    <button
+                      onClick={() => deleteProductionLocation(location.id)}
+                      className="rounded-lg p-2 text-slate-500 hover:bg-red-500/10 hover:text-red-400"
+                      title="장소 삭제"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex justify-end border-t border-line pt-4">
+            <button
+              onClick={() => void saveProductionSheet()}
+              disabled={productionSaving}
+              className="btn-primary flex items-center gap-2 disabled:opacity-50"
+            >
+              {productionSaving ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : (
+                <Save size={15} />
+              )}
+              제작 준비 정보 저장
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+
+<section className="card space-y-4 p-6">
+  <div className="flex items-center justify-between">
+    <div>
+      <h2 className="text-lg font-semibold text-slate-100">
+  제작 일정 관리
+</h2>
+      <p className="mt-1 text-sm text-slate-500">
+        날짜와 시간에 맞춰 제작 일정과 관련 장면을 관리합니다.
+      </p>
+    </div>
+    <span className="text-xs text-slate-400">
+      {productionSheet?.schedule.length ?? 0}개 일정
+    </span>
+  </div>
+
+  <button
+    onClick={addProductionSchedule}
+    className="btn-primary flex items-center gap-2"
+  >
+    <Plus size={15} />
+    일정 추가
+  </button>
+
+  {!productionSheet?.schedule.length ? (
+    <div className="rounded-lg border border-dashed border-line py-10 text-center">
+      <p className="text-sm text-slate-400">
+        등록된 제작 일정이 없습니다.
+      </p>
+    </div>
+  ) : (
+    <div className="space-y-4">
+      {productionSheet.schedule.map((item) => (
+        <div
+          key={item.id}
+          className="rounded-lg border border-line bg-ink-900/50 p-4 space-y-3"
+        >
+          <div className="flex justify-end">
+            <button
+              onClick={() => deleteProductionSchedule(item.id)}
+              className="rounded-lg p-2 text-slate-500 hover:bg-red-500/10 hover:text-red-400"
+              title="일정 삭제"
+            >
+              <Trash2 size={16} />
+            </button>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-3">
+            <input
+              type="date"
+              value={item.date}
+              onChange={(e) =>
+                updateProductionSchedule(item.id, { date: e.target.value })
+              }
+              className="input w-full"
+            />
+            <input
+              type="time"
+              value={item.start_time}
+              onChange={(e) =>
+                updateProductionSchedule(item.id, { start_time: e.target.value })
+              }
+              className="input w-full"
+            />
+            <input
+              type="time"
+              value={item.end_time}
+              onChange={(e) =>
+                updateProductionSchedule(item.id, { end_time: e.target.value })
+              }
+              className="input w-full"
+            />
+          </div>
+
+          <select
+            value={item.location_id}
+            onChange={(e) =>
+              updateProductionSchedule(item.id, { location_id: e.target.value })
+            }
+            className="input w-full"
+          >
+            <option value="">배경·공간 선택</option>
+            {productionSheet.locations.map((location) => (
+              <option key={location.id} value={location.id}>
+                {location.name}
+              </option>
+            ))}
+          </select>
+
+          <textarea
+            value={item.memo}
+            onChange={(e) =>
+              updateProductionSchedule(item.id, { memo: e.target.value })
+            }
+            placeholder="제작 일정 메모"
+            rows={2}
+            className="input w-full resize-y"
+          />
+        </div>
+      ))}
+    </div>
+  )}
+
+  <div className="flex justify-end border-t border-line pt-4">
+    <button
+      onClick={() => void saveProductionSheet()}
+      disabled={productionSaving}
+      className="btn-primary flex items-center gap-2 disabled:opacity-50"
+    >
+      {productionSaving ? (
+        <Loader2 size={15} className="animate-spin" />
+      ) : (
+        <Save size={15} />
+      )}
+      제작 준비 정보 저장
+    </button>
+  </div>
+
+<section className="card space-y-4 p-6">
+  <div className="flex items-center justify-between">
+    <div>
+      <h2 className="text-lg font-semibold text-slate-100">
+        제작 에셋 및 리소스 관리
+      </h2>
+      <p className="mt-1 text-sm text-slate-500">
+        이미지, 영상, 음성, 음악 등 콘텐츠 제작에 필요한 에셋과 리소스를 관리합니다.
+      </p>
+    </div>
+    <span className="text-xs text-slate-400">
+      {productionItems.filter((item) => item.is_completed).length} / {productionItems.length} 완료
+    </span>
+  </div>
+
+  <div className="grid gap-3 md:grid-cols-[1fr_160px_auto]">
+    <input
+      value={newProductionItemName}
+      onChange={(e) => setNewProductionItemName(e.target.value)}
+      placeholder="에셋 이름 또는 파일명 입력"
+      className="input w-full"
+    />
+
+    <select
+  value={newProductionItemType}
+  onChange={(e) =>
+    setNewProductionItemType(
+      e.target.value as
+        | 'image'
+        | 'video'
+        | 'audio'
+        | 'music'
+        | 'other'
+        | 'prop'
+        | 'equipment'
+    )
+  }
+  className="input w-full"
+>
+  <option value="image">이미지</option>
+  <option value="video">영상</option>
+  <option value="audio">음성</option>
+  <option value="music">음악</option>
+  <option value="other">기타</option>
+  <option value="prop">기존 소품</option>
+  <option value="equipment">기존 장비</option>
+</select>
+
+    <button
+      onClick={async () => {
+        await addProductionItem(newProductionItemType, newProductionItemName);
+        setNewProductionItemName('');
+      }}
+      disabled={productionSaving || !newProductionItemName.trim()}
+      className="btn-primary flex items-center justify-center gap-2 disabled:opacity-50"
+    >
+      <Plus size={15} />
+      추가
+    </button>
+  </div>
+
+  {productionItems.length === 0 ? (
+    <div className="rounded-lg border border-dashed border-line py-10 text-center">
+      <p className="text-sm text-slate-400">
+        등록된 에셋이 없습니다.
+      </p>
+    </div>
+  ) : (
+    <div className="space-y-3">
+      {productionItems.map((item) => (
+        <div
+          key={item.id}
+          className="flex flex-wrap items-center gap-3 rounded-lg border border-line p-3"
+        >
+          <input
+            type="checkbox"
+            checked={item.is_completed}
+            onChange={(e) =>
+              void updateProductionItem(item.id, {
+                is_completed: e.target.checked,
+              })
+            }
+            className="h-4 w-4 accent-accent"
+          />
+
+          <div className="min-w-0 flex-1 space-y-2">
+           
+<input
+  value={item.name}
+  onChange={(e) => {
+    const value = e.target.value;
+    setProductionItems((current) =>
+      current.map((currentItem) =>
+        currentItem.id === item.id
+          ? { ...currentItem, name: value }
+          : currentItem
+      )
+    );
+  }}
+  onBlur={() => {
+    void updateProductionItem(item.id, { name: item.name });
+  }}
+  className={`input w-full ${item.is_completed ? 'line-through opacity-50' : ''}`}
+/>
+
+            <div className="flex flex-wrap items-center gap-2">
+             <select
+  value={item.item_type}
+  onChange={(e) =>
+    void updateProductionItem(item.id, {
+      item_type: e.target.value as
+        | 'image'
+        | 'video'
+        | 'audio'
+        | 'music'
+        | 'other'
+        | 'prop'
+        | 'equipment',
+    })
+  }
+  className="input text-xs"
+>
+  {item.item_type === 'prop' && (
+    <option value="prop">기존 소품</option>
+  )}
+  {item.item_type === 'equipment' && (
+    <option value="equipment">기존 장비</option>
+  )}
+  <option value="image">이미지</option>
+  <option value="video">영상</option>
+  <option value="audio">음성</option>
+  <option value="music">음악</option>
+  <option value="other">기타</option>
+</select>
+
+              <label className="flex items-center gap-2 text-xs text-slate-400">
+                수량
+                <input
+                  type="number"
+                  min="1"
+                  value={item.quantity}
+                  onChange={(e) =>
+                    void updateProductionItem(item.id, {
+                      quantity: Math.max(1, Number(e.target.value) || 1),
+                    })
+                  }
+                  className="input w-20"
+                />
+              </label>
+            </div>
+            
+<input
+  value={item.memo}
+  onChange={(e) => {
+    const value = e.target.value;
+    setProductionItems((current) =>
+      current.map((currentItem) =>
+        currentItem.id === item.id
+          ? { ...currentItem, memo: value }
+          : currentItem
+      )
+    );
+  }}
+  onBlur={() => {
+    void updateProductionItem(item.id, { memo: item.memo });
+  }}
+  placeholder="메모"
+  className="input w-full text-xs"
+/>
+
+          </div>
+
+          <button
+            onClick={() => void deleteProductionItem(item.id)}
+            className="rounded-lg p-2 text-slate-500 hover:bg-red-500/10 hover:text-red-400"
+            title="항목 삭제"
+          >
+            <Trash2 size={16} />
+          </button>
+        </div>
+      ))}
+    </div>
+  )}
+</section>
+
+</section>
+  </section>
+)}
+
     </div>
   );
 }
