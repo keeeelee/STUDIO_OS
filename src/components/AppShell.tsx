@@ -16,6 +16,7 @@ import {
   Settings,
   LogOut,
   Clapperboard as Logo,
+  Images,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useUnsavedChanges } from '@/context/UnsavedChangesContext';
@@ -25,6 +26,7 @@ const NAV = [
   { to: '/characters', label: '캐릭터', icon: Users },
   { to: '/prompts', label: '프롬프트', icon: FileCode2 },
   { to: '/projects', label: '콘텐츠 프로덕션', icon: Clapperboard },
+  { to: '/media', label: '미디어 라이브러리', icon: Images },
   { to: '/trends', label: '트렌드 인텔리전스', icon: TrendingUp },
   { to: '/insights', label: '인사이트', icon: BarChart3 },
   { to: '/settings', label: '설정', icon: Settings },

@@ -186,6 +186,37 @@ export interface ProductionItem {
   updated_at: string;
 }
 
+export type MediaType = 'image' | 'video' | 'audio' | 'music' | 'other';
+
+export type MediaSourceType = 'generated' | 'uploaded' | 'imported';
+
+export type MediaAssetStatus = 'active' | 'archived' | 'pending_delete';
+
+export interface MediaAsset {
+  id: string;
+  user_id: string;
+  project_id: string | null;
+  script_id: string | null;
+  scene_id: string | null;
+  source_run_id: string | null;
+  source_type: MediaSourceType;
+  media_type: MediaType;
+  name: string;
+  description: string;
+  bucket_id: string;
+  storage_path: string;
+  mime_type: string;
+  file_size: number | null;
+  width: number | null;
+  height: number | null;
+  duration_seconds: number | null;
+  metadata: Record<string, unknown>;
+  is_favorite: boolean;
+  asset_status: MediaAssetStatus;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Trend {
   id: string;
   user_id: string;
