@@ -1,0 +1,330 @@
+{
+  "9": {
+    "inputs": {
+      "filename_prefix": "z-image-turbo",
+      "images": [
+        "80:43",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "이미지 저장",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.64"
+    }
+  },
+  "56": {
+    "inputs": {
+      "images": [
+        "57",
+        0
+      ]
+    },
+    "class_type": "PreviewImage",
+    "_meta": {
+      "title": "이미지 미리보기",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.76"
+    }
+  },
+  "57": {
+    "inputs": {
+      "low_threshold": 0.1,
+      "high_threshold": 0.32,
+      "image": [
+        "58",
+        0
+      ]
+    },
+    "class_type": "Canny",
+    "_meta": {
+      "title": "Canny 경계 필터",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.76"
+    }
+  },
+  "58": {
+    "inputs": {
+      "image": "character_master_01.png.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "이미지 로드",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.76"
+    }
+  },
+  "80:39": {
+    "inputs": {
+      "clip_name": "qwen_3_4b_fp8_mixed.safetensors",
+      "type": "lumina2",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "CLIP 로드",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.73"
+    }
+  },
+  "80:46": {
+    "inputs": {
+      "unet_name": "z_image_turbo_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "확산 모델 로드",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.73"
+    }
+  },
+  "80:40": {
+    "inputs": {
+      "vae_name": "ae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "VAE 로드",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.73"
+    }
+  },
+  "80:64": {
+    "inputs": {
+      "name": "Z-Image-Turbo-Fun-Controlnet-Union.safetensors"
+    },
+    "class_type": "ModelPatchLoader",
+    "_meta": {
+      "title": "모델 패치 로더",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.51"
+    }
+  },
+  "80:43": {
+    "inputs": {
+      "samples": [
+        "80:44",
+        0
+      ],
+      "vae": [
+        "80:40",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE 디코드",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.64"
+    }
+  },
+  "80:47": {
+    "inputs": {
+      "shift": 3,
+      "sampling": "flow",
+      "model": [
+        "80:60",
+        0
+      ]
+    },
+    "class_type": "ModelSamplingAuraFlow",
+    "_meta": {
+      "title": "모델 샘플링 (AuraFlow)",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.64"
+    }
+  },
+  "80:44": {
+    "inputs": {
+      "seed": 567245793025635,
+      "steps": 8,
+      "cfg": 1,
+      "sampler_name": "res_multistep",
+      "scheduler": "simple",
+      "denoise": 1,
+      "model": [
+        "80:47",
+        0
+      ],
+      "positive": [
+        "80:45",
+        0
+      ],
+      "negative": [
+        "80:42",
+        0
+      ],
+      "latent_image": [
+        "80:41",
+        0
+      ]
+    },
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "KSampler",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.64"
+    }
+  },
+  "80:42": {
+    "inputs": {
+      "conditioning": [
+        "80:45",
+        0
+      ]
+    },
+    "class_type": "ConditioningZeroOut",
+    "_meta": {
+      "title": "조건 (0으로 출력)",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.73"
+    }
+  },
+  "80:60": {
+    "inputs": {
+      "strength": 1,
+      "start_percent": 0,
+      "end_percent": 1,
+      "model": [
+        "80:46",
+        0
+      ],
+      "model_patch": [
+        "80:64",
+        0
+      ],
+      "vae": [
+        "80:40",
+        0
+      ],
+      "image": [
+        "80:76",
+        0
+      ]
+    },
+    "class_type": "QwenImageDiffsynthControlnet",
+    "_meta": {
+      "title": "QwenImageDiffsynthControlnet",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.76"
+    }
+  },
+  "80:41": {
+    "inputs": {
+      "width": [
+        "80:69",
+        0
+      ],
+      "height": [
+        "80:69",
+        1
+      ],
+      "batch_size": 1
+    },
+    "class_type": "EmptySD3LatentImage",
+    "_meta": {
+      "title": "빈 잠재 이미지 (SD3)",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.64"
+    }
+  },
+  "80:45": {
+    "inputs": {
+      "text": "Photorealistic cinematic portrait of the exact same Korean woman from the reference image.\n\nPreserve her original identity and appearance: identical face shape, eyebrows, eyes, nose, lips, natural skin tone, hairstyle, and hair length. She is wearing the same beige trench coat.\n\nFollow the body pose and joint positions from the provided pose skeleton accurately. Maintain natural human anatomy, realistic body proportions, and believable posture.\n\nHigh-end editorial photography, realistic skin texture, detailed facial features, soft natural lighting, professional photography, sharp focus.\n\nDo not change her identity, age, hairstyle, facial structure, or clothing. Do not add extra people.",
+      "clip": [
+        "80:39",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP 텍스트 인코딩 (프롬프트)",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.73"
+    }
+  },
+  "80:69": {
+    "inputs": {
+      "image": [
+        "57",
+        0
+      ]
+    },
+    "class_type": "GetImageSize",
+    "_meta": {
+      "title": "이미지 크기 가져오기",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.76"
+    }
+  },
+  "80:75": {
+    "inputs": {
+      "batch_size": 16,
+      "model": [
+        "80:81",
+        0
+      ],
+      "vae": [
+        "80:81",
+        2
+      ],
+      "image": [
+        "80:77",
+        0
+      ]
+    },
+    "class_type": "SDPoseKeypointExtractor",
+    "_meta": {
+      "title": "SDPoseKeypointExtractor"
+    }
+  },
+  "80:76": {
+    "inputs": {
+      "draw_body": true,
+      "draw_hands": true,
+      "draw_face": true,
+      "draw_feet": false,
+      "stick_width": 4,
+      "face_point_size": 3,
+      "score_threshold": 0.3,
+      "draw_head": true,
+      "keypoints": [
+        "80:75",
+        0
+      ]
+    },
+    "class_type": "SDPoseDrawKeypoints",
+    "_meta": {
+      "title": "SDPoseDrawKeypoints"
+    }
+  },
+  "80:77": {
+    "inputs": {
+      "image": "character_master_01.png.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "이미지 로드"
+    }
+  },
+  "80:81": {
+    "inputs": {
+      "ckpt_name": "sdpose_wholebody_fp16.safetensors"
+    },
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": {
+      "title": "체크포인트 로드"
+    }
+  },
+  "80:83": {
+    "inputs": {
+      "image": "character_master_01.png.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "이미지 로드"
+    }
+  }
+}

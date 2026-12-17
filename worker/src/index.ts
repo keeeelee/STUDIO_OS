@@ -1,0 +1,359 @@
+
+import { authenticateWorker } from './auth.js';
+import { supabase } from './supabase.js';
+import {
+  submitImageGeneration,
+  getGenerationHistory,
+  extractGeneratedImages,
+  downloadGeneratedImage,
+  uploadReferenceImage,
+  type ComfyImage,
+} from './engines/comfyui.js';
+
+const STORAGE_BUCKET = 'studio-assets';
+const GENERATION_TIMEOUT_MS = 10 * 60 * 1000;
+const POLL_INTERVAL_MS = 2000;
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+async function loadReferenceImage(
+  runId: string,
+  projectId: string,
+  userId: string,
+): Promise<string | undefined> {
+  const { data: inputs, error: inputError } = await supabase
+    .from('ai_generation_inputs')
+    .select('media_asset_id, input_role, position')
+    .eq('user_id', userId)
+    .eq('run_id', runId)
+    .eq('input_role', 'reference')
+    .order('position', { ascending: true });
+
+  if (inputError) {
+    throw new Error(
+      `참조 이미지 입력 조회 실패: ${inputError.message}`,
+    );
+  }
+
+  if (!inputs || inputs.length === 0) {
+    console.log('선택된 참조 이미지 없음');
+    return undefined;
+  }
+
+  if (inputs.length > 1) {
+    throw new Error('현재 버전은 참조 이미지 한 장만 지원합니다.');
+  }
+
+  const { data: asset, error: assetError } = await supabase
+    .from('media_assets')
+    .select(
+      'id, project_id, media_type, asset_status, bucket_id, storage_path, mime_type',
+    )
+    .eq('user_id', userId)
+    .eq('id', inputs[0].media_asset_id)
+    .maybeSingle();
+
+  if (assetError) {
+    throw new Error(
+      `참조 이미지 조회 실패: ${assetError.message}`,
+    );
+  }
+
+  if (!asset) {
+    throw new Error('참조 이미지 에셋을 찾을 수 없습니다.');
+  }
+
+  if (
+    asset.project_id !== projectId ||
+    asset.media_type !== 'image' ||
+    asset.asset_status !== 'active'
+  ) {
+    throw new Error('사용할 수 없는 참조 이미지입니다.');
+  }
+
+  const { data: file, error: downloadError } = await supabase.storage
+    .from(asset.bucket_id)
+    .download(asset.storage_path);
+
+  if (downloadError || !file) {
+    throw new Error(
+      `참조 이미지 다운로드 실패: ${downloadError?.message ?? '파일을 찾을 수 없습니다.'}`,
+    );
+  }
+
+  const imageBuffer = Buffer.from(await file.arrayBuffer());
+  const extension = asset.storage_path.split('.').pop() || 'png';
+  const filename = `reference_${asset.id}.${extension}`;
+
+  const comfyFilename = await uploadReferenceImage(
+    imageBuffer,
+    filename,
+    asset.mime_type || 'image/png',
+  );
+
+  console.log('참조 이미지 ComfyUI 업로드 완료:', comfyFilename);
+
+  return comfyFilename;
+}
+async function waitForGeneratedImages(
+  promptId: string,
+): Promise<ComfyImage[]> {
+  const deadline = Date.now() + GENERATION_TIMEOUT_MS;
+
+  while (Date.now() < deadline) {
+    const history = await getGenerationHistory(promptId);
+
+    if (history) {
+      const images = extractGeneratedImages(history);
+
+      if (images.length > 0) {
+        return images;
+      }
+    }
+
+    await new Promise((resolve) =>
+      setTimeout(resolve, POLL_INTERVAL_MS),
+    );
+  }
+
+  throw new Error(
+    `이미지 생성 시간 초과: ${promptId}`,
+  );
+}
+
+async function saveGeneratedOutput(
+  image: ComfyImage,
+  outputIndex: number,
+  runId: string,
+  generationId: string,
+  projectId: string,
+  userId: string,
+  promptId: string,
+): Promise<void> {
+  const imageBuffer = await downloadGeneratedImage(image);
+
+  const storagePath =
+    `${userId}/${projectId}/generations/` +
+    `${generationId}/${runId}/` +
+    `output_${String(outputIndex).padStart(3, '0')}.png`;
+
+  const { error: uploadError } = await supabase.storage
+    .from(STORAGE_BUCKET)
+    .upload(storagePath, imageBuffer, {
+      contentType: 'image/png',
+      upsert: false,
+    });
+
+  if (uploadError) {
+    throw new Error(
+      `Storage 업로드 실패: ${uploadError.message}`,
+    );
+  }
+
+  const { error: insertError } = await supabase
+    .from('ai_generation_outputs')
+    .insert({
+      user_id: userId,
+      run_id: runId,
+      output_index: outputIndex,
+      output_type: 'image',
+      status: 'available',
+      file_name: image.filename,
+      mime_type: 'image/png',
+      file_size: imageBuffer.length,
+      bucket_id: STORAGE_BUCKET,
+      storage_path: storagePath,
+      metadata: {
+        provider: 'comfyui',
+        prompt_id: promptId,
+        original_filename: image.filename,
+        original_subfolder: image.subfolder,
+      },
+    });
+
+  if (insertError) {
+    const { error: cleanupError } = await supabase.storage
+      .from(STORAGE_BUCKET)
+      .remove([storagePath]);
+
+    if (cleanupError) {
+      console.error(
+        '업로드 파일 정리 실패:',
+        cleanupError.message,
+      );
+    }
+
+    throw new Error(
+      `생성 결과 DB 등록 실패: ${insertError.message}`,
+    );
+  }
+
+  console.log(`결과 ${outputIndex} 저장 완료`);
+  console.log(`Storage: ${storagePath}`);
+}
+
+async function main(): Promise<void> {
+  console.log('\n=== STUDIO OS Worker 시작 ===');
+
+  const session = await authenticateWorker();
+  const userId = session.user.id;
+
+  console.log('Supabase 인증 성공');
+
+  const { data, error } = await supabase.rpc(
+    'claim_next_ai_generation_run',
+  );
+
+  if (error) {
+    throw new Error(`작업 선점 실패: ${error.message}`);
+  }
+
+  const claimed = Array.isArray(data) ? data[0] : data;
+
+  if (!claimed) {
+    console.log('선점할 대기 작업이 없습니다.');
+    return;
+  }
+
+  console.log('\n=== 작업 선점 성공 ===');
+  console.log({
+    id: claimed.id,
+    generation_id: claimed.generation_id,
+    run_number: claimed.run_number,
+    status: claimed.status,
+  });
+
+  try {
+    const { data: generation, error: generationError } =
+      await supabase
+        .from('ai_generations')
+        .select('id, title, modality, project_id')
+        .eq('id', claimed.generation_id)
+        .eq('user_id', userId)
+        .maybeSingle();
+
+    if (generationError) {
+      throw new Error(
+        `생성 요청 조회 실패: ${generationError.message}`,
+      );
+    }
+
+    if (!generation) {
+      throw new Error('연결된 생성 요청을 찾을 수 없습니다.');
+    }
+
+    if (generation.modality !== 'image') {
+      throw new Error(
+        `현재 Worker는 이미지 생성만 지원합니다: ${generation.modality}`,
+      );
+    }
+
+    if (!generation.project_id) {
+      throw new Error('프로젝트 ID가 없습니다.');
+    }
+
+    const outputCount = Number(
+      claimed.requested_output_count,
+    );
+
+    if (
+      !Number.isInteger(outputCount) ||
+      outputCount < 1 ||
+      outputCount > 100
+    ) {
+      throw new Error('잘못된 이미지 생성 수량입니다.');
+    }
+
+    const prompt = String(claimed.prompt ?? '');
+
+    if (!prompt.trim()) {
+      throw new Error('생성 프롬프트가 비어 있습니다.');
+    }
+
+    console.log('\n=== 이미지 생성 시작 ===');
+    console.log({
+      title: generation.title,
+      outputCount,
+      projectId: generation.project_id,
+    });
+    const referenceFilename = await loadReferenceImage(
+  claimed.id,
+  generation.project_id,
+  userId,
+);
+
+    for (let index = 1; index <= outputCount; index++) {
+      console.log(
+        `\n=== 이미지 ${index}/${outputCount} 생성 ===`,
+      );
+
+      const promptId = await submitImageGeneration(
+  prompt,
+  undefined,
+  referenceFilename,
+);
+
+      console.log('ComfyUI 작업 ID:', promptId);
+
+      const images = await waitForGeneratedImages(promptId);
+
+      await saveGeneratedOutput(
+        images[0],
+        index,
+        claimed.id,
+        generation.id,
+        generation.project_id,
+        userId,
+        promptId,
+      );
+    }
+
+    const { error: completeError } = await supabase
+      .from('ai_generation_runs')
+      .update({
+        status: 'succeeded',
+        completed_at: new Date().toISOString(),
+        error_message: null,
+      })
+      .eq('id', claimed.id)
+      .eq('user_id', userId);
+
+    if (completeError) {
+      throw new Error(
+        `작업 완료 상태 저장 실패: ${completeError.message}`,
+      );
+    }
+
+    console.log('\n=== 이미지 생성 완료 ===');
+    console.log(`저장된 이미지 수: ${outputCount}`);
+  } catch (error) {
+    const message = getErrorMessage(error);
+
+    console.error('\n이미지 생성 처리 실패:', message);
+
+    const { error: updateError } = await supabase
+      .from('ai_generation_runs')
+      .update({
+        status: 'failed',
+        completed_at: new Date().toISOString(),
+        error_message: message,
+      })
+      .eq('id', claimed.id)
+      .eq('user_id', userId);
+
+    if (updateError) {
+      console.error(
+        '실패 상태 저장 오류:',
+        updateError.message,
+      );
+    }
+
+    throw error;
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error('\nWorker 실행 실패:', error);
+  process.exitCode = 1;
+});

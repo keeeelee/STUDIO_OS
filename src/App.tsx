@@ -13,6 +13,7 @@ import InsightsPage from '@/pages/InsightsPage';
 import SettingsPage from '@/pages/SettingsPage';
 import ScriptWorkspacePage from '@/pages/ScriptWorkspacePage';
 import MediaLibraryPage from '@/pages/MediaLibraryPage';
+import AIGenerationPage from '@/pages/AIGenerationPage';
 import { UnsavedChangesProvider } from '@/context/UnsavedChangesContext';
 function AppRoutes() {
   const { session, loading } = useAuth();
@@ -45,6 +46,7 @@ function AppRoutes() {
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/projects/:projectId" element={<ScriptWorkspacePage />} />
         <Route path="/media" element={<MediaLibraryPage />} />
+<Route path="/ai-generation" element={<AIGenerationPage />} />
         <Route path="/trends" element={<TrendsPage />} />
         <Route path="/insights" element={<InsightsPage />} />
         <Route path="/settings" element={<SettingsPage />} />

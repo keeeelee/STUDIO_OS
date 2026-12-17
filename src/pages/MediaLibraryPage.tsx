@@ -7,6 +7,7 @@ import {
   useState,
   type ChangeEvent,
 } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import {
   Archive,
@@ -46,6 +47,7 @@ type UploadFileProgress = {
 };
 
 export default function MediaLibraryPage() {
+      const navigate = useNavigate();
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
 
@@ -58,6 +60,9 @@ const [uploadProgress, setUploadProgress] = useState<UploadFileProgress[]>([]);
   const [filter, setFilter] = useState<FilterType>('all');
   const [projectFilter, setProjectFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [sourceFilter, setSourceFilter] = useState<
+  'all' | 'generated' | 'uploaded' | 'imported'
+>('all');
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewAsset, setPreviewAsset] = useState<MediaAsset | null>(null);
@@ -124,7 +129,12 @@ const [uploadProgress, setUploadProgress] = useState<UploadFileProgress[]>([]);
       if (filter !== 'all' && asset.media_type !== filter) {
         return false;
       }
-
+      if (
+        sourceFilter !== 'all' &&
+        asset.source_type !== sourceFilter
+      ) {
+        return false;
+      }
       if (projectFilter === 'none' && asset.project_id !== null) {
         return false;
       }
@@ -146,7 +156,7 @@ const [uploadProgress, setUploadProgress] = useState<UploadFileProgress[]>([]);
 
       return true;
     });
-  }, [assets, filter, projectFilter, search]);
+    }, [assets, filter, sourceFilter, projectFilter, search]);
 
     const totalUploadBytes = uploadProgress.reduce(
     (total, item) => total + item.size,
@@ -593,7 +603,31 @@ const [uploadProgress, setUploadProgress] = useState<UploadFileProgress[]>([]);
           </button>
         ))}
       </div>
-
+      <div className="flex flex-wrap gap-2">
+        {[
+          { value: 'all', label: '전체 출처' },
+          { value: 'generated', label: 'AI 생성' },
+          { value: 'uploaded', label: '직접 업로드' },
+          { value: 'imported', label: '외부 가져오기' },
+        ].map((item) => (
+          <button
+            type="button"
+            key={item.value}
+            onClick={() =>
+              setSourceFilter(
+                item.value as 'all' | 'generated' | 'uploaded' | 'imported',
+              )
+            }
+            className={`rounded-lg px-4 py-2 text-sm transition-colors ${
+              sourceFilter === item.value
+                ? 'bg-accent/15 text-accent border border-accent/30'
+                : 'bg-ink-900 text-slate-400 border border-line hover:text-slate-200'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
       {loading ? (
         <div className="flex justify-center py-20">
           <Loader2 className="animate-spin text-accent" size={24} />
@@ -635,9 +669,40 @@ const [uploadProgress, setUploadProgress] = useState<UploadFileProgress[]>([]);
                     <p className="text-sm font-medium text-slate-200 truncate">
                       {asset.name}
                     </p>
+                                        <div className="mb-2">
+                      <span
+                        className={`inline-flex rounded-md px-2 py-1 text-[11px] font-medium ${
+                          asset.source_type === 'generated'
+                            ? 'bg-violet-500/15 text-violet-300'
+                            : asset.source_type === 'uploaded'
+                              ? 'bg-sky-500/15 text-sky-300'
+                              : 'bg-amber-500/15 text-amber-300'
+                        }`}
+                      >
+                        {asset.source_type === 'generated'
+                          ? 'AI Generated'
+                          : asset.source_type === 'uploaded'
+                            ? 'Uploaded'
+                            : 'Imported'}
+                      </span>
+                    </div>
                     <p className="text-xs text-slate-500 mt-1">
                       {project?.title ?? '프로젝트 미지정'}
                     </p>
+                                        {asset.source_type === 'generated' &&
+                      asset.source_run_id && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate(
+                              `/ai-generation?runId=${encodeURIComponent(asset.source_run_id!)}`
+                            )
+                          }
+                          className="mt-3 w-full rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-300 hover:bg-violet-500/20"
+                        >
+                          생성 이력 보기
+                        </button>
+                      )}
                   </div>
 
                   <div className="flex items-center justify-between">
