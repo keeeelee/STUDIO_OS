@@ -9,7 +9,10 @@ import {
   uploadReferenceImage,
   type ComfyImage,
 } from './engines/comfyui.js';
-
+import {
+  resolvePromptForComfy,
+  unloadTranslationModel,
+} from './engines/lmstudio.js';
 const STORAGE_BUCKET = 'studio-assets';
 const GENERATION_TIMEOUT_MS = 10 * 60 * 1000;
 const POLL_INTERVAL_MS = 2000;
@@ -271,6 +274,32 @@ async function main(): Promise<void> {
       throw new Error('생성 프롬프트가 비어 있습니다.');
     }
 
+    // 한글 프롬프트는 LM Studio로 영어 변환 → 변환 모델을 내려 VRAM 확보
+    console.log('\n=== 프롬프트 준비 ===');
+    const resolvedPrompt = await resolvePromptForComfy(prompt);
+
+    if (resolvedPrompt.translated) {
+      console.log(`한글 → 영어 변환 완료 (모델: ${resolvedPrompt.model})`);
+      console.log('변환 결과:', resolvedPrompt.text);
+
+      if (resolvedPrompt.removedFillers.length > 0) {
+        console.log('자동 제거:', resolvedPrompt.removedFillers.join(', '));
+      }
+
+      try {
+        const unload = await unloadTranslationModel();
+        console.log(unload.message);
+      } catch (unloadError) {
+        console.warn(
+          '변환 모델 내리기 실패 (이미지 생성이 느려질 수 있음):',
+          getErrorMessage(unloadError),
+        );
+      }
+    } else {
+      console.log('영어 프롬프트를 그대로 사용합니다.');
+    }
+
+    const comfyPrompt = resolvedPrompt.text;
     console.log('\n=== 이미지 생성 시작 ===');
     console.log({
       title: generation.title,
@@ -289,7 +318,7 @@ async function main(): Promise<void> {
       );
 
       const promptId = await submitImageGeneration(
-  prompt,
+  comfyPrompt,
   undefined,
   referenceFilename,
 );
