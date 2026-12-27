@@ -14,6 +14,7 @@ import {
 import { supabase } from '@/lib/supabase';
 import { registerGeneratedOutput } from '@/lib/media';
 import type { MediaAsset, Project, Script } from '@/lib/types';
+import ShotDraft from '../components/ShotDraft';
 import { useAuth } from '@/context/AuthContext';
 
 type Modality = 'image' | 'video' | 'audio' | 'music';
@@ -1084,6 +1085,19 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
           />
         </div>
 
+        {selectedShot && (modality === 'image' || modality === 'video') && (
+          <ShotDraft key={[projectId, sceneId, shotId, modality].join('/')}
+            context={{
+              userId: user?.id, mode: modality, action: selectedShot.description ?? '',
+              framing: selectedShot.framing, camera: selectedShot.camera,
+              location: scenes.find(s => s.id === sceneId)?.location,
+              time: scenes.find(s => s.id === sceneId)?.time,
+            }}
+            apply={text => {
+              if (!prompt.trim() || window.confirm('현재 프롬프트를 영문 초안으로 교체할까요?')) setPrompt(text);
+            }}
+          />
+        )}
         <div>
           <label className="block text-xs font-medium text-slate-400 mb-2">
             프롬프트 <span className="text-rose-400">*</span>

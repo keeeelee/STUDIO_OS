@@ -1,3 +1,4 @@
+import { startDraftServer } from './draft.js';
 
 import { authenticateWorker } from './auth.js';
 import { supabase } from './supabase.js';
@@ -311,10 +312,13 @@ async function main(): Promise<void> {
 
   const watch = process.argv.includes('--watch-queue');
   let stopping = false;
+  let processing = false;
+  const drafts = watch ? startDraftServer(() => processing || stopping, userId) : undefined;
   if (watch) {
     console.log('자동 대기 중 · Ctrl+C로 현재 작업 완료 후 종료');
     process.once('SIGINT', () => {
       stopping = true;
+      drafts?.close();
       console.log('종료 요청됨. 진행 중인 작업은 마무리합니다.');
     });
   }
@@ -322,7 +326,11 @@ async function main(): Promise<void> {
   let failures = 0;
   do {
     try {
-      await processNext(userId, watch, () => stopping);
+      if (!drafts?.writing()) {
+        processing = true;
+        try { await processNext(userId, watch, () => stopping); }
+        finally { processing = false; }
+      }
       failures = 0;
     } catch (err) {
       if (!watch) throw err;
