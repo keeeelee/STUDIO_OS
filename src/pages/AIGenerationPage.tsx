@@ -14,6 +14,7 @@ import {
 import { supabase } from '@/lib/supabase';
 import { registerGeneratedOutput } from '@/lib/media';
 import type { MediaAsset, Project, Script } from '@/lib/types';
+import { ShotCharacter } from '../components/CharacterReference';
 import ShotDraft from '../components/ShotDraft';
 import { useAuth } from '@/context/AuthContext';
 
@@ -1086,9 +1087,13 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         </div>
 
         {selectedShot && (modality === 'image' || modality === 'video') && (
-          <ShotDraft key={[projectId, sceneId, shotId, modality].join('/')}
+          <ShotCharacter key={[projectId, selectedProject?.ip_id, sceneId, shotId].join('/')}
+            ip={selectedProject?.ip_id} names={scenes.find(s => s.id === sceneId)?.characters ?? []}
+            assets={referenceAssets.filter(a => a.project_id === projectId)} urls={referencePreviewUrls}
+            selected={selectedReferenceAssetId} choose={setSelectedReferenceAssetId}>
+            {appearance => <ShotDraft key={modality}
             context={{
-              userId: user?.id, mode: modality, action: selectedShot.description ?? '',
+              userId: user?.id, mode: modality, action: selectedShot.description ?? '', appearance,
               framing: selectedShot.framing, camera: selectedShot.camera,
               location: scenes.find(s => s.id === sceneId)?.location,
               time: scenes.find(s => s.id === sceneId)?.time,
@@ -1096,7 +1101,8 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
             apply={text => {
               if (!prompt.trim() || window.confirm('현재 프롬프트를 영문 초안으로 교체할까요?')) setPrompt(text);
             }}
-          />
+          />}
+          </ShotCharacter>
         )}
         <div>
           <label className="block text-xs font-medium text-slate-400 mb-2">

@@ -6,6 +6,8 @@ export default function ShotDraft({ context, apply }: {
 }) {
   const [notes, setNotes] = useState('');
   const [draft, setDraft] = useState('');
+  const [source, setSource] = useState('');
+  const fingerprint = JSON.stringify(context);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function write() {
@@ -14,11 +16,13 @@ export default function ShotDraft({ context, apply }: {
     try {
       const response = await fetch('http://127.0.0.1:48731/draft', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...context, notes }), signal: AbortSignal.timeout(105000),
+        body: JSON.stringify({ ...context, notes, action: [
+          context.action, context.appearance ? 'Main character appearance, include in English: ' + context.appearance : ''
+        ].filter(Boolean).join('\n') }), signal: AbortSignal.timeout(105000),
       });
       const data = await response.json();
       if (!response.ok || !data.text) setError(data.error || '초안 작성 실패');
-      else setDraft(data.text);
+      else { setSource(fingerprint); setDraft(data.text); }
     } catch {
       setError('자동 대기 Worker가 실행 중인지 확인하세요. 로컬 주소와 포트도 확인해 주세요.');
     } finally { setBusy(false); }
@@ -32,7 +36,7 @@ export default function ShotDraft({ context, apply }: {
       onClick={write}>{busy ? '작성 중…' : '영문 초안 작성'}</button>
     <p className="text-xs text-slate-400">LM Studio · 생성 요청 없이 초안만 작성합니다. 메모와 초안은 쇼트 전환 시 초기화됩니다.</p>
     {error && <p role="alert" className="text-sm text-rose-400">{error}</p>}
-    {draft && <><p className="text-sm whitespace-pre-wrap">{draft}</p>
+    {draft && source === fingerprint && <><p className="text-sm whitespace-pre-wrap">{draft}</p>
       <button type="button" disabled={busy} className="btn-primary" onClick={() => apply(draft)}>프롬프트에 적용</button></>}
   </section>;
 }

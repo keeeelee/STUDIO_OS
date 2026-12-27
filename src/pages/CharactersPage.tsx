@@ -3,6 +3,7 @@ import { Plus, Search, Users, Pencil, Trash2, Loader2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type { Character, Ip } from '@/lib/types';
 import { formatDate } from '@/lib/format';
+import { ReferencePicker } from '../components/CharacterReference';
 import Modal from '@/components/Modal';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { Spinner, EmptyState, ErrorState, Toast } from '@/components/States';
@@ -17,6 +18,7 @@ interface CharacterForm {
   relationships: string;
   background: string;
   visual_reference: string;
+  reference_asset_id: string | null;
 }
 
 const EMPTY_FORM: CharacterForm = {
@@ -28,6 +30,7 @@ const EMPTY_FORM: CharacterForm = {
   relationships: '',
   background: '',
   visual_reference: '',
+  reference_asset_id: null,
 };
 
 export default function CharactersPage() {
@@ -104,7 +107,8 @@ export default function CharactersPage() {
       speech_style: c.speech_style,
       relationships: c.relationships,
       background: c.background,
-      visual_reference: c.visual_reference,
+      visual_reference: c.visual_reference ?? '',
+      reference_asset_id: (c as Character & {reference_asset_id?:string|null}).reference_asset_id ?? null,
     });
     setFormError(null);
     setModalOpen(true);
@@ -283,7 +287,7 @@ export default function CharactersPage() {
               <select
                 className="input"
                 value={form.ip_id}
-                onChange={(e) => setForm({ ...form, ip_id: e.target.value })}
+                onChange={(e) => setForm({ ...form, ip_id: e.target.value, reference_asset_id: null })}
               >
                 <option value="">선택...</option>
                 {ips.map((ip) => (
@@ -345,10 +349,12 @@ export default function CharactersPage() {
               className="input min-h-[64px]"
               value={form.visual_reference}
               onChange={(e) => setForm({ ...form, visual_reference: e.target.value })}
-              placeholder="외형, 복장, 분위기 등"
+              placeholder="얼굴 특징, 헤어스타일, 체형, 평소 의상"
             />
           </Field>
 
+          <ReferencePicker key={form.ip_id} ip={form.ip_id} value={form.reference_asset_id}
+            change={id => setForm(prev => ({...prev, reference_asset_id:id}))} />
           {formError && (
             <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
               {formError}
