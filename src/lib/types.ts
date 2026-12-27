@@ -102,7 +102,18 @@ export type ScriptBlock =
       direction?: string;
     };
 
+export interface ScriptShot {
+  id: string;
+  description: string;
+  framing: string;
+  camera: string;
+  seconds: number | null;
+  imageId?: string;
+  videoId?: string;
+}
+
 export interface ScriptScene {
+  shots?: ScriptShot[];
   id: string;
   scene_number: number;
   location: string;

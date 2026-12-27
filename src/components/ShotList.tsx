@@ -1,0 +1,110 @@
+import { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import type { MediaAsset, ScriptScene, ScriptShot } from '@/lib/types';
+import { supabase } from '@/lib/supabase';
+import { createMediaSignedUrl } from '@/lib/media';
+
+type Asset = Pick<MediaAsset, 'id'|'name'|'media_type'|'metadata'|'storage_path'|'created_at'>;
+
+export function useShotMedia(projectId?: string) {
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let current = true;
+    setAssets([]);
+    setError('');
+    if (!projectId) return;
+    supabase.from('media_assets')
+      .select('id,name,media_type,metadata,storage_path,created_at')
+      .eq('project_id',projectId).eq('asset_status','active')
+      .eq('bucket_id','studio-assets').in('media_type',['image','video'])
+      .order('created_at',{ascending:false})
+      .then(result => {
+        if (!current) return;
+        if (result.error) setError('미디어 목록을 불러오지 못했습니다.');
+        else setAssets(result.data as Asset[]);
+      });
+    return () => { current = false; };
+  }, [projectId]);
+  return { assets, error };
+}
+
+function Preview({asset}: {asset: Asset}) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    let current = true;
+    createMediaSignedUrl(asset.storage_path).then(value => {
+      if (current) setUrl(value);
+    }).catch(() => { if (current) setUrl('error'); });
+    return () => { current = false; };
+  }, [asset.storage_path]);
+  if (!url || url === 'error') return <small>{url ? '미리보기 불가' : '불러오는 중…'}</small>;
+  const style = 'max-h-44 w-full rounded-lg bg-black/30 object-contain';
+  return asset.media_type === 'image'
+    ? <img alt={asset.name} src={url} className={style}/>
+    : <video controls preload="metadata" src={url} className={style}/>;
+}
+
+export default function ShotList({scene, media, change}: {
+  scene: ScriptScene;
+  media: ReturnType<typeof useShotMedia>;
+  change: (shots: ScriptShot[]) => void;
+}) {
+  const shots = scene.shots ?? [];
+  function move(index: number, offset: number) {
+    const next = [...shots];
+    const [item] = next.splice(index, 1);
+    next.splice(index + offset, 0, item);
+    change(next);
+  }
+  return <div className="border-t border-line pt-4 space-y-3">
+    <div className="flex items-center justify-between">
+      <h3 className="text-sm font-semibold">쇼트 리스트 · {shots.length}컷</h3>
+      <button type="button" className="btn-secondary flex items-center gap-1" onClick={() => change([...shots, {
+        id: crypto.randomUUID(), description:'', framing:'', camera:'', seconds:5,
+      }])}><Plus size={14}/>쇼트 추가</button>
+    </div>
+    {shots.length > 0 && media.error && <p className="text-rose-400">{media.error}</p>}
+    {shots.map((shot, i) => {
+      const patch = (fields: Partial<ScriptShot>) => change(shots.map(s => s.id === shot.id ? {...s,...fields} : s));
+      const has = (type: string, id?: string) => media.assets.some(a=>a.id === id && a.media_type === type);
+      return <div key={shot.id} className="rounded-xl border border-line bg-ink-950 p-4 space-y-3 text-xs">
+        <div className="flex items-center gap-3">
+          <strong className="text-accent">S{scene.scene_number} · {String(i+1).padStart(2,'0')}</strong>
+          <span className="flex-1 text-slate-400">{has('video',shot.videoId) ? '영상 확정' : has('image',shot.imageId) ? '이미지 확정' : '미확정'}</span>
+          <button type="button" aria-label="위로" disabled={!i} className="disabled:opacity-25" onClick={()=>move(i,-1)}><ArrowUp size={16}/></button>
+          <button type="button" aria-label="아래로" disabled={i===shots.length-1} className="disabled:opacity-25" onClick={()=>move(i,1)}><ArrowDown size={16}/></button>
+          <button type="button" aria-label="쇼트 삭제" onClick={()=>{if(window.confirm('쇼트를 삭제할까요? 미디어 파일은 유지됩니다.')) change(shots.filter(s=>s.id!==shot.id));}}><Trash2 size={15}/></button>
+        </div>
+        <label className="block"><span className="label">연출 내용</span>
+          <textarea rows={2} className="input" value={shot.description} onChange={e=>patch({description:e.target.value})}/>
+        </label>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label><span className="label">구도</span><input className="input" placeholder="클로즈업" value={shot.framing} onChange={e=>patch({framing:e.target.value})}/></label>
+          <label><span className="label">카메라 움직임</span><input className="input" placeholder="고정" value={shot.camera} onChange={e=>patch({camera:e.target.value})}/></label>
+          <label><span className="label">편집 예상 길이(초)</span><input type="number" min="0.1" step="0.1" className="input" value={shot.seconds ?? ''} onChange={e=>patch({seconds:Number(e.target.value)>0 ? Number(e.target.value) : null})}/></label>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {(['image','video'] as const).map(kind=>{
+            const field = kind === 'image' ? 'imageId' : 'videoId';
+            const options = media.assets.filter(a=>a.media_type===kind);
+            const selected = options.find(a=>a.id===shot[field]);
+            return <div key={kind} className="min-w-0 space-y-2">
+              <label className="block"><span className="label">{kind==='image'?'기준 이미지':'채택 영상'}</span>
+                <select className="input" value={shot[field] ?? ''} onChange={e=>patch({[field]:e.target.value || undefined})}>
+                  <option value="">미지정</option>
+                  {shot[field] && !selected && <option disabled value={shot[field]}>파일 확인 필요</option>}
+                  {[true,false].map(matches=><optgroup key={String(matches)} label={matches?'이 쇼트에서 생성':'프로젝트 미디어'}>
+                    {options.filter(a=>(a.metadata?.shot_id===shot.id)===matches).map(a=>
+                      <option key={a.id} value={a.id}>{a.name} · {new Date(a.created_at).toLocaleString('ko-KR')}</option>)}
+                  </optgroup>)}
+                </select>
+              </label>
+              {selected && <Preview key={selected.id} asset={selected}/>}
+            </div>;
+          })}
+        </div>
+      </div>;
+    })}
+  </div>;
+}

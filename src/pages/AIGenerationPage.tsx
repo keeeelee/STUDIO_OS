@@ -104,6 +104,7 @@ export default function AIGenerationPage() {
   const [script, setScript] = useState<Script | null>(null);
 
   const [projectId, setProjectId] = useState('');
+  const [shotId, setShotId] = useState('');
   const [sceneId, setSceneId] = useState('');
   const [modality, setModality] = useState<Modality>('image');
 const [referenceAssets, setReferenceAssets] = useState<MediaAsset[]>([]);
@@ -237,6 +238,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
           scriptId: request.script_id,
           sceneId: request.scene_id,
           runId: run.id,
+          shotId: typeof run.settings?.shot_id === 'string' ? run.settings.shot_id : undefined,
           output,
         });
 
@@ -433,6 +435,10 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
     });
   }, [targetRunId, selectedRequestId]);
   const scenes = script?.content?.scenes ?? [];
+  const shots = scenes.find(s => s.id === sceneId)?.shots ?? [];
+  const selectedShot = shots.find(s => s.id === shotId);
+  const videoReady = !loadingReferenceAssets && referenceAssets.some(a =>
+    a.project_id === projectId && a.id === selectedReferenceAssetId);
   const selectedProject = projects.find(
     (project) => project.id === projectId
   );
@@ -544,7 +550,8 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
     setLoadingRequests(false);
   }
   async function handleSaveRequest() {
-    if (!user || !projectId || !prompt.trim() || saving) {
+    if (!user || !projectId || !prompt.trim() || saving ||
+        (modality === 'video' && !videoReady)) {
       return;
     }
 
@@ -564,7 +571,9 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
             script_id: script?.id ?? null,
             scene_id: sceneId || null,
             modality,
-            title: title.trim() || `${modality} generation`,
+            title: title.trim() || (selectedShot
+              ? `씬 ${scenes.find(s => s.id === sceneId)?.scene_number} · 쇼트 ${shots.indexOf(selectedShot) + 1} · ${modality}`
+              : `${modality} generation`),
           })
           .select('id')
           .single();
@@ -583,8 +592,8 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
           model: '',
           prompt: prompt.trim(),
           status: 'pending',
-          requested_output_count: outputCount,
-          settings: {},
+          requested_output_count: modality === 'video' ? 1 : outputCount,
+          settings: selectedShot ? { shot_id: selectedShot.id } : {},
         })
         .select('id')
         .single();
@@ -791,6 +800,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   const canPrepare =
     Boolean(projectId) &&
     Boolean(prompt.trim()) &&
+    (modality !== 'video' || videoReady) &&
     !loadingProjects &&
     !loadingScript;
 
@@ -847,7 +857,12 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
             </label>
             <select
               value={projectId}
-              onChange={(event) => setProjectId(event.target.value)}
+              onChange={(event) => {
+                setProjectId(event.target.value);
+                setSceneId('');
+                setShotId('');
+                setSelectedReferenceAssetId('');
+              }}
               disabled={loadingProjects || projects.length === 0}
               className="w-full rounded-lg border border-line bg-ink-950 px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-accent disabled:opacity-50"
             >
@@ -868,7 +883,11 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
             </label>
             <select
               value={sceneId}
-              onChange={(event) => setSceneId(event.target.value)}
+              onChange={(event) => {
+                setSceneId(event.target.value);
+                setShotId('');
+                setSelectedReferenceAssetId('');
+              }}
               disabled={!script || loadingScript}
               className="w-full rounded-lg border border-line bg-ink-950 px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-accent disabled:opacity-50"
             >
@@ -882,6 +901,40 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
             </select>
           </div>
         </div>
+
+        {shots.length > 0 && (
+          <div className="space-y-2">
+            <label className="block">
+              <span className="label">쇼트</span>
+              <select className="input" value={shotId} onChange={event => {
+                const id = event.target.value;
+                setShotId(id);
+                setSelectedReferenceAssetId('');
+              }}>
+                <option value="">쇼트 미지정</option>
+                {shots.map((shot, i) => (
+                  <option key={shot.id} value={shot.id}>
+                    {i + 1} · {shot.description || shot.framing || '연출 미입력'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {selectedShot && (
+              <div className="flex items-center gap-3 flex-wrap text-xs text-slate-300">
+                <p className="whitespace-pre-wrap break-words">
+                  {[selectedShot.description, selectedShot.framing, selectedShot.camera].filter(Boolean).join(' · ')}
+                </p>
+                {selectedShot.imageId && (
+                  <button type="button" className="btn-secondary"
+                    disabled={!referenceAssets.some(a => a.id === selectedShot.imageId)}
+                    onClick={() => setSelectedReferenceAssetId(selectedShot.imageId ?? '')}>
+                    쇼트 기준 이미지 사용
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {loadingProjects && (
           <p className="text-xs text-slate-500 flex items-center gap-2">
@@ -1000,7 +1053,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         <div className="space-y-3">
           <div>
             <label className="block text-xs font-medium text-slate-400 mb-1">
-              참조 이미지
+              {modality === 'video' ? '참조 이미지 (필수 · 영상 5초 1개)' : '참조 이미지'}
             </label>
             <p className="text-xs text-slate-500">
               현재 프로젝트의 미디어 라이브러리에서 이미지 한 장을 선택합니다.
@@ -1076,7 +1129,8 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
             생성 결과 개수
           </label>
           <select
-            value={outputCount}
+            disabled={modality === 'video'}
+            value={modality === 'video' ? 1 : outputCount}
             onChange={(event) => setOutputCount(Number(event.target.value))}
             className="w-full rounded-lg border border-line bg-ink-950 px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-accent"
           >
@@ -1101,8 +1155,8 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
 
         <div className="pt-4 border-t border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <p className="text-xs text-slate-500">
-            {canPrepare
-              ? '설정이 준비되었습니다. 생성 엔진 연결이 필요합니다.'
+            {modality === 'video' && !videoReady ? '영상에 사용할 참조 이미지 한 장을 선택하세요.' : canPrepare
+              ? '요청을 저장한 뒤 Worker에서 실행하세요.'
               : '프로젝트와 프롬프트를 입력해야 합니다.'}
           </p>
 

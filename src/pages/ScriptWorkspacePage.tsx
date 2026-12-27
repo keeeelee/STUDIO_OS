@@ -1,4 +1,5 @@
 
+import ShotList, { useShotMedia } from '@/components/ShotList';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -84,6 +85,7 @@ export default function ScriptWorkspacePage() {
     const { setHasUnsavedChanges } = useUnsavedChanges();
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
+  const shotMedia = useShotMedia(projectId);
 
   const [project, setProject] = useState<Project | null>(null);
   const [script, setScript] = useState<Script | null>(null);
@@ -658,6 +660,8 @@ setSavedSnapshot(
    function deleteScene(sceneId: string) {
     if (!script) return;
 
+    const count = script.content.scenes.find(s => s.id === sceneId)?.shots?.length;
+    if (count && !window.confirm(`이 장면과 쇼트 ${count}개를 삭제할까요? 미디어 파일은 유지됩니다.`)) return;
     const nextScenes = script.content.scenes
       .filter((scene) => scene.id !== sceneId)
       .map((scene, index) => ({
@@ -689,6 +693,9 @@ setSavedSnapshot(
 
     const duplicatedScene: ScriptScene = {
       ...sourceScene,
+      shots: sourceScene.shots?.map(shot => ({
+        ...shot, id: createId(), imageId: undefined, videoId: undefined,
+      })),
       id: createId(),
       scene_number: sourceIndex + 2,
       characters: [...sourceScene.characters],
@@ -938,18 +945,26 @@ await loadVersions(script.id);
   ? `저장하지 않은 변경사항이 있습니다.\n이전 버전을 불러오면 현재 미저장 내용은 사라집니다.\n계속할까요?`
   : `버전 ${version.version_number}의 내용을 현재 편집기에 불러올까요?`;
 
-if (!window.confirm(confirmMessage)) {
+const currentScenes = new Map(script.content.scenes.map(s => [s.id, s]));
+const restoredScenes = version.content.scenes.map(scene => {
+  const current = currentScenes.get(scene.id);
+  return current ? { ...scene, shots: current.shots } : scene;
+});
+const removedShots = script.content.scenes.reduce((n, scene) =>
+  n + (restoredScenes.some(s => s.id === scene.id) ? 0 : scene.shots?.length ?? 0), 0);
+const warning = removedShots ? `복원 대상에 없는 장면의 쇼트 ${removedShots}개가 사라집니다. 미디어 파일은 유지됩니다.\n` : '';
+if (!window.confirm(warning + '같은 장면의 현재 쇼트는 유지됩니다. 복원 후 자동 저장됩니다.\n' + confirmMessage)) {
   return;
 }
 
     setScript({
       ...script,
       title: version.title,
-      content: version.content,
+      content: { ...version.content, scenes: restoredScenes },
     });
 
     setMessage(
-      `버전 ${version.version_number}을 편집기에 불러왔습니다. 저장 버튼을 눌러야 현재 대본에 반영됩니다.`
+      `버전 ${version.version_number}을 편집기에 불러왔습니다. 변경 사항은 자동 저장됩니다.`
     );
   }
 
@@ -1490,6 +1505,8 @@ onClick={() => {
                         </button>
                       </div>
                     </div>
+                    <ShotList scene={scene} media={shotMedia}
+                      change={shots => updateScene(scene.id, { shots })} />
                   </div>
                 )}
               </section>

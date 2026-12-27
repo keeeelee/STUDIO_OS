@@ -162,6 +162,7 @@ interface RegisterGeneratedOutputOptions {
   scriptId?: string | null;
   sceneId?: string | null;
   runId: string;
+  shotId?: string;
   output: {
     id: string;
     output_type: 'image' | 'video' | 'audio' | 'music';
@@ -185,6 +186,7 @@ export async function registerGeneratedOutput({
   scriptId = null,
   sceneId = null,
   runId,
+  shotId,
   output,
 }: RegisterGeneratedOutputOptions): Promise<MediaAsset> {
   if (!userId || !projectId || !runId) {
@@ -249,6 +251,7 @@ export async function registerGeneratedOutput({
         duration_seconds: output.duration_seconds,
         metadata: {
           source_output_id: output.id,
+          ...(shotId ? { shot_id: shotId } : {}),
         },
       })
       .select('*')
