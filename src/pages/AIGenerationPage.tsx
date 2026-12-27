@@ -605,7 +605,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         throw runError;
       }
 
-      if (selectedReferenceAssetId && modality === 'image') {
+      if (selectedReferenceAssetId && (modality === 'image' || modality === 'video')) {
         const { error: inputError } = await supabase
           .from('ai_generation_inputs')
           .insert({

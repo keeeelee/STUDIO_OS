@@ -8,6 +8,7 @@ config({ path: resolve(projectRoot, '.env.local') });
 
 const supabaseUrl = process.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY;
+const higgsfieldApiKey = process.env.HF_API_KEY;
 
 if (!supabaseUrl || !supabaseAnonKey) {
   throw new Error(
@@ -18,4 +19,6 @@ if (!supabaseUrl || !supabaseAnonKey) {
 export const workerConfig = {
   supabaseUrl,
   supabaseAnonKey,
+  higgsfieldApiKey,
+  higgsfieldBaseUrl: 'https://api.higgsfield.ai',
 };

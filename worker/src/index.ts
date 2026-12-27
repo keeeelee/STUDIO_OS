@@ -1,6 +1,7 @@
 
 import { authenticateWorker } from './auth.js';
 import { supabase } from './supabase.js';
+import { generateHiggsfieldVideo } from './engines/higgsfield.js';
 import {
   submitImageGeneration,
   getGenerationHistory,
@@ -20,11 +21,11 @@ const POLL_INTERVAL_MS = 2000;
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-async function loadReferenceImage(
+async function loadReferenceAsset(
   runId: string,
   projectId: string,
   userId: string,
-): Promise<string | undefined> {
+) {
   const { data: inputs, error: inputError } = await supabase
     .from('ai_generation_inputs')
     .select('media_asset_id, input_role, position')
@@ -74,6 +75,17 @@ async function loadReferenceImage(
   ) {
     throw new Error('사용할 수 없는 참조 이미지입니다.');
   }
+
+  return asset;
+}
+
+async function loadReferenceImage(
+  runId: string,
+  projectId: string,
+  userId: string,
+): Promise<string | undefined> {
+  const asset = await loadReferenceAsset(runId, projectId, userId);
+  if (!asset) return undefined;
 
   const { data: file, error: downloadError } = await supabase.storage
     .from(asset.bucket_id)
@@ -196,6 +208,99 @@ async function saveGeneratedOutput(
   console.log(`Storage: ${storagePath}`);
 }
 
+async function processVideoGeneration(
+  runId: string,
+  generationId: string,
+  projectId: string,
+  userId: string,
+  prompt: string,
+): Promise<void> {
+  const asset = await loadReferenceAsset(runId, projectId, userId);
+
+  if (!asset) {
+    throw new Error('Video generation requires one reference image.');
+  }
+
+  const { data: signed, error: signedError } = await supabase.storage
+    .from(asset.bucket_id)
+    .createSignedUrl(asset.storage_path, 1800);
+
+  if (signedError || !signed?.signedUrl) {
+    throw new Error('Failed to create reference image URL.');
+  }
+
+  const model = 'kling-video/v2.5-turbo/standard/image-to-video';
+
+  const { error: modelError } = await supabase
+    .from('ai_generation_runs')
+    .update({ provider: 'higgsfield', model })
+    .eq('id', runId)
+    .eq('user_id', userId);
+
+  if (modelError) {
+    throw new Error(modelError.message);
+  }
+
+  console.log('Starting Higgsfield video generation: 5 seconds, 1 output');
+
+  const { requestId, buffer } = await generateHiggsfieldVideo(
+    prompt,
+    signed.signedUrl,
+    runId,
+  );
+
+  const fileName = 'output_001.mp4';
+  const storagePath = [
+    userId, projectId, 'generations', generationId, runId, fileName,
+  ].join('/');
+
+  const { error: uploadError } = await supabase.storage
+    .from(STORAGE_BUCKET)
+    .upload(storagePath, buffer, {
+      contentType: 'video/mp4',
+      upsert: false,
+    });
+
+  if (uploadError) {
+    throw new Error('Video upload failed: ' + uploadError.message);
+  }
+
+  const { error: insertError } = await supabase
+    .from('ai_generation_outputs')
+    .insert({
+      user_id: userId,
+      run_id: runId,
+      output_index: 1,
+      output_type: 'video',
+      status: 'available',
+      file_name: fileName,
+      mime_type: 'video/mp4',
+      file_size: buffer.length,
+      duration_seconds: 5,
+      bucket_id: STORAGE_BUCKET,
+      storage_path: storagePath,
+      metadata: {
+        provider: 'higgsfield',
+        model,
+        request_id: requestId,
+      },
+    });
+
+  if (insertError) {
+    const { error: cleanupError } = await supabase.storage
+      .from(STORAGE_BUCKET)
+      .remove([storagePath]);
+
+    if (cleanupError) {
+      console.error('Video cleanup failed:', cleanupError.message);
+    }
+
+    throw new Error('Video registration failed: ' + insertError.message);
+  }
+
+  console.log('Video saved successfully:', storagePath);
+}
+
 async function main(): Promise<void> {
   console.log('\n=== STUDIO OS Worker 시작 ===');
 
@@ -246,10 +351,8 @@ async function main(): Promise<void> {
       throw new Error('연결된 생성 요청을 찾을 수 없습니다.');
     }
 
-    if (generation.modality !== 'image') {
-      throw new Error(
-        `현재 Worker는 이미지 생성만 지원합니다: ${generation.modality}`,
-      );
+    if (generation.modality !== 'image' && generation.modality !== 'video') {
+      throw new Error('Unsupported generation modality: ' + generation.modality);
     }
 
     if (!generation.project_id) {
@@ -274,68 +377,82 @@ async function main(): Promise<void> {
       throw new Error('생성 프롬프트가 비어 있습니다.');
     }
 
-    // 한글 프롬프트는 LM Studio로 영어 변환 → 변환 모델을 내려 VRAM 확보
-    console.log('\n=== 프롬프트 준비 ===');
-    const resolvedPrompt = await resolvePromptForComfy(prompt);
-
-    if (resolvedPrompt.translated) {
-      console.log(`한글 → 영어 변환 완료 (모델: ${resolvedPrompt.model})`);
-      console.log('변환 결과:', resolvedPrompt.text);
-
-      if (resolvedPrompt.removedFillers.length > 0) {
-        console.log('자동 제거:', resolvedPrompt.removedFillers.join(', '));
+    if (generation.modality === 'video') {
+      if (outputCount !== 1) {
+        throw new Error('Video generation requires exactly one output.');
       }
 
-      try {
-        const unload = await unloadTranslationModel();
-        console.log(unload.message);
-      } catch (unloadError) {
-        console.warn(
-          '변환 모델 내리기 실패 (이미지 생성이 느려질 수 있음):',
-          getErrorMessage(unloadError),
-        );
-      }
-    } else {
-      console.log('영어 프롬프트를 그대로 사용합니다.');
-    }
-
-    const comfyPrompt = resolvedPrompt.text;
-    console.log('\n=== 이미지 생성 시작 ===');
-    console.log({
-      title: generation.title,
-      outputCount,
-      projectId: generation.project_id,
-    });
-    const referenceFilename = await loadReferenceImage(
-  claimed.id,
-  generation.project_id,
-  userId,
-);
-
-    for (let index = 1; index <= outputCount; index++) {
-      console.log(
-        `\n=== 이미지 ${index}/${outputCount} 생성 ===`,
-      );
-
-      const promptId = await submitImageGeneration(
-  comfyPrompt,
-  undefined,
-  referenceFilename,
-);
-
-      console.log('ComfyUI 작업 ID:', promptId);
-
-      const images = await waitForGeneratedImages(promptId);
-
-      await saveGeneratedOutput(
-        images[0],
-        index,
+      await processVideoGeneration(
         claimed.id,
         generation.id,
         generation.project_id,
         userId,
-        promptId,
+        prompt,
       );
+    } else {
+      // 한글 프롬프트는 LM Studio로 영어 변환 → 변환 모델을 내려 VRAM 확보
+      console.log('\n=== 프롬프트 준비 ===');
+      const resolvedPrompt = await resolvePromptForComfy(prompt);
+
+      if (resolvedPrompt.translated) {
+        console.log(`한글 → 영어 변환 완료 (모델: ${resolvedPrompt.model})`);
+        console.log('변환 결과:', resolvedPrompt.text);
+
+        if (resolvedPrompt.removedFillers.length > 0) {
+          console.log('자동 제거:', resolvedPrompt.removedFillers.join(', '));
+        }
+
+        try {
+          const unload = await unloadTranslationModel();
+          console.log(unload.message);
+        } catch (unloadError) {
+          console.warn(
+            '변환 모델 내리기 실패 (이미지 생성이 느려질 수 있음):',
+            getErrorMessage(unloadError),
+          );
+        }
+      } else {
+        console.log('영어 프롬프트를 그대로 사용합니다.');
+      }
+
+      const comfyPrompt = resolvedPrompt.text;
+      console.log('\n=== 이미지 생성 시작 ===');
+      console.log({
+        title: generation.title,
+        outputCount,
+        projectId: generation.project_id,
+      });
+      const referenceFilename = await loadReferenceImage(
+    claimed.id,
+    generation.project_id,
+    userId,
+  );
+
+      for (let index = 1; index <= outputCount; index++) {
+        console.log(
+          `\n=== 이미지 ${index}/${outputCount} 생성 ===`,
+        );
+
+        const promptId = await submitImageGeneration(
+    comfyPrompt,
+    undefined,
+    referenceFilename,
+  );
+
+        console.log('ComfyUI 작업 ID:', promptId);
+
+        const images = await waitForGeneratedImages(promptId);
+
+        await saveGeneratedOutput(
+          images[0],
+          index,
+          claimed.id,
+          generation.id,
+          generation.project_id,
+          userId,
+          promptId,
+        );
+      }
     }
 
     const { error: completeError } = await supabase
@@ -354,12 +471,11 @@ async function main(): Promise<void> {
       );
     }
 
-    console.log('\n=== 이미지 생성 완료 ===');
-    console.log(`저장된 이미지 수: ${outputCount}`);
+    console.log('Generation complete:', generation.modality, outputCount);
   } catch (error) {
     const message = getErrorMessage(error);
 
-    console.error('\n이미지 생성 처리 실패:', message);
+    console.error('Generation failed:', message);
 
     const { error: updateError } = await supabase
       .from('ai_generation_runs')
