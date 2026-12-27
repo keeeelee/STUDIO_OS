@@ -1,3 +1,4 @@
+import SceneBoard from './SceneBoard';
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import type { MediaAsset, ScriptScene, ScriptShot } from '@/lib/types';
@@ -58,8 +59,9 @@ export default function ShotList({scene, media, change}: {
     change(next);
   }
   return <div className="border-t border-line pt-4 space-y-3">
-    <div className="flex items-center justify-between">
+    <div className="flex flex-wrap gap-2 items-center justify-between">
       <h3 className="text-sm font-semibold">쇼트 리스트 · {shots.length}컷</h3>
+      {shots.length > 0 && <SceneBoard shots={shots} assets={media.assets} sceneNumber={scene.scene_number}/>}
       <button type="button" className="btn-secondary flex items-center gap-1" onClick={() => change([...shots, {
         id: crypto.randomUUID(), description:'', framing:'', camera:'', seconds:5,
       }])}><Plus size={14}/>쇼트 추가</button>
