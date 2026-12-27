@@ -96,6 +96,32 @@ const MODALITIES: {
   },
 ];
 
+function approveVideo(retry = false) {
+  return window.confirm(
+    (retry ? '재실행은 별도 과금될 수 있습니다. 이전 작업의 완료 여부를 먼저 확인하세요.\n' : '') +
+    'Kling 2.5 Turbo Standard · 5초 영상 1개\n' +
+    '예상 비용 $0.1575 (기존 조회 단가 기준, 실제 요금은 달라질 수 있음)\n' +
+    '참조 이미지와 프롬프트가 Higgsfield에 전송됩니다.\n' +
+    '저장 후 Worker가 실행될 때 이 요청 1건의 결제를 승인할까요?'
+  );
+}
+
+async function queueReadyRun(id: string, modality: Modality, settings: Record<string, unknown>) {
+  const { data, error } = await supabase.from('ai_generation_runs')
+    .update({
+      status: 'queued',
+      settings: {
+        ...settings, studio_auto: true,
+        ...(modality === 'video' ? {
+          paid_video_run: id, paid_video_seconds: 5,
+          paid_video_model: 'kling-video/v2.5-turbo/standard/image-to-video',
+        } : {}),
+      },
+    }).eq('id', id).eq('status', 'pending').contains('settings', { studio_preparing: true })
+    .select('id').maybeSingle();
+  if (error || !data) throw new Error('대기열 등록을 확인하지 못했습니다. 목록을 새로고침해 상태를 확인하세요.');
+}
+
 export default function AIGenerationPage() {
     const [searchParams] = useSearchParams();
   const targetRunId = searchParams.get('runId');
@@ -555,6 +581,8 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
       return;
     }
 
+    if (modality === 'video' && !approveVideo()) return;
+    if (modality !== 'video' && modality !== 'image') return;
     setSaving(true);
     setError('');
     setSavedMessage('');
@@ -593,7 +621,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
           prompt: prompt.trim(),
           status: 'pending',
           requested_output_count: modality === 'video' ? 1 : outputCount,
-          settings: selectedShot ? { shot_id: selectedShot.id } : {},
+          settings: { studio_preparing: true },
         })
         .select('id')
         .single();
@@ -642,8 +670,9 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         }
       }
 
+      await queueReadyRun(run.id, modality, selectedShot ? { shot_id: selectedShot.id } : {});
       setSavedMessage(
-        '생성 요청과 실행 이력이 저장되었습니다. 생성 엔진 연결을 기다리는 중입니다.'
+        '대기열에 등록했습니다. 대기 중인 Worker가 순서대로 처리합니다.'
       );
             await loadRequests();
     } catch (saveError) {
@@ -691,6 +720,14 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
 
       if (inputLoadError) throw inputLoadError;
 
+      if (request.modality === 'video') {
+        if (previousInputs?.filter(i => i.input_role === 'reference').length !== 1) {
+          throw new Error('참조 이미지가 없습니다. 이미지를 선택해 새 요청을 만들어 주세요.');
+        }
+        if (!approveVideo(true)) return;
+      } else if (request.modality !== 'image') {
+        throw new Error('현재 이미지와 영상만 지원합니다.');
+      }
       // 새 실행 이력 생성
       const { data: newRun, error: retryError } = await supabase
         .from('ai_generation_runs')
@@ -702,8 +739,8 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
           model: latestRun.model,
           prompt: latestRun.prompt,
           status: 'pending',
-          requested_output_count: latestRun.requested_output_count,
-          settings: latestRun.settings ?? {},
+          requested_output_count: request.modality === 'video' ? 1 : latestRun.requested_output_count,
+          settings: { studio_preparing: true },
         })
         .select('id')
         .single();
@@ -742,6 +779,10 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         }
       }
 
+      const settings = { ...latestRun.settings };
+      delete settings.studio_preparing;
+      delete settings.paid_video_run;
+      await queueReadyRun(newRun.id, request.modality, settings);
       setSavedMessage(
         `새 실행 회차 #${latestRun.run_number + 1}이 저장됐습니다.`
       );
@@ -797,8 +838,17 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
       setCancellingRunId(null);
     }
   }
+  const watchingRuns = requests.some(r =>
+    r.runs.some(run => ['processing', 'queued'].includes(run.status)));
+  useEffect(() => {
+    if (!watchingRuns || loadingRequests || saving || retryingRequestId || registeringRunId) return;
+    const timer = window.setTimeout(() => { void loadRequests(); }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [watchingRuns, loadingRequests, saving, retryingRequestId, registeringRunId, requests]);
+
   const canPrepare =
     Boolean(projectId) &&
+    (modality === 'image' || modality === 'video') &&
     Boolean(prompt.trim()) &&
     (modality !== 'video' || videoReady) &&
     !loadingProjects &&
@@ -831,11 +881,10 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         />
         <div>
           <p className="text-sm font-medium text-amber-300">
-            생성 엔진 연결 대기
+            Worker 자동 대기 모드
           </p>
           <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-            현재 생성 요청 화면을 구성하는 단계입니다. 실제 이미지·영상·오디오
-            생성 엔진은 아직 연결되지 않았으며, 연결 전까지 생성 요청은 실행되지 않습니다.
+            Worker 실행 중에는 새 이미지와 승인한 유료 영상을 순서대로 처리합니다. 오디오와 음악은 아직 지원하지 않습니다.
           </p>
         </div>
       </div>
@@ -1171,7 +1220,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   ) : (
     <WandSparkles size={16} />
   )}
-  {saving ? '저장 중...' : '생성 요청 저장'}
+  {saving ? '저장 중...' : modality === 'video' ? '비용 확인 후 영상 요청' : '생성 요청 저장'}
 </button>
         </div>
       </section>

@@ -309,18 +309,60 @@ async function main(): Promise<void> {
 
   console.log('Supabase 인증 성공');
 
-  const { data, error } = await supabase.rpc(
-    'claim_next_ai_generation_run',
-  );
-
-  if (error) {
-    throw new Error(`작업 선점 실패: ${error.message}`);
+  const watch = process.argv.includes('--watch-queue');
+  let stopping = false;
+  if (watch) {
+    console.log('자동 대기 중 · Ctrl+C로 현재 작업 완료 후 종료');
+    process.once('SIGINT', () => {
+      stopping = true;
+      console.log('종료 요청됨. 진행 중인 작업은 마무리합니다.');
+    });
   }
 
-  const claimed = Array.isArray(data) ? data[0] : data;
+  let failures = 0;
+  do {
+    try {
+      await processNext(userId, watch, () => stopping);
+      failures = 0;
+    } catch (err) {
+      if (!watch) throw err;
+      console.error('Worker 오류:', getErrorMessage(err));
+      failures++;
+    }
+    if (!watch || stopping) break;
+    await new Promise(resolve => setTimeout(resolve, Math.min(30000, 4000 * (1 + failures))));
+  } while (!stopping);
+}
 
+async function claimReadyRun(userId: string) {
+  const { data: next, error } = await supabase.from('ai_generation_runs')
+    .select('id').eq('user_id', userId).eq('status', 'queued')
+    .contains('settings', { studio_auto: true })
+    .order('created_at').order('id').limit(1).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!next) return null;
+
+  // Only one worker can change this row from queued to processing.
+  const claim = await supabase.from('ai_generation_runs')
+    .update({ status: 'processing', started_at: new Date().toISOString(),
+      completed_at: null, error_message: null })
+    .eq('id', next.id).eq('user_id', userId).eq('status', 'queued')
+    .contains('settings', { studio_auto: true }).select('*').maybeSingle();
+  if (claim.error) throw new Error(claim.error.message);
+  return claim.data;
+}
+
+async function processNext(userId: string, watch: boolean, stopping: () => boolean) {
+  let claimed;
+  if (watch) {
+    claimed = await claimReadyRun(userId);
+  } else {
+    const { data, error } = await supabase.rpc('claim_next_ai_generation_run');
+    if (error) throw new Error(error.message);
+    claimed = Array.isArray(data) ? data[0] : data;
+  }
   if (!claimed) {
-    console.log('선점할 대기 작업이 없습니다.');
+    if (!watch) console.log('선점할 대기 작업이 없습니다.');
     return;
   }
 
@@ -333,6 +375,8 @@ async function main(): Promise<void> {
   });
 
   try {
+    if (stopping()) throw new Error('종료 요청으로 생성 전 중단했습니다.');
+    if (claimed.settings?.studio_preparing) throw new Error('참조 이미지 저장 중입니다.');
     const { data: generation, error: generationError } =
       await supabase
         .from('ai_generations')
@@ -378,6 +422,11 @@ async function main(): Promise<void> {
     }
 
     if (generation.modality === 'video') {
+      if (claimed.settings?.paid_video_run !== claimed.id ||
+          claimed.settings?.paid_video_model !== 'kling-video/v2.5-turbo/standard/image-to-video' ||
+          claimed.settings?.paid_video_seconds !== 5) {
+        throw new Error('유료 영상 승인이 없습니다. 화면에서 비용을 확인하고 다시 요청하세요.');
+      }
       if (outputCount !== 1) {
         throw new Error('Video generation requires exactly one output.');
       }
@@ -494,7 +543,7 @@ async function main(): Promise<void> {
       );
     }
 
-    throw error;
+    if (!watch) throw error;
   }
 }
 
