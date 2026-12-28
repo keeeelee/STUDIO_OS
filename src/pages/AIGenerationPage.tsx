@@ -1,3 +1,4 @@
+import VideoBudget, {checkBudget} from '@/components/VideoBudget';
 import ReferencePreview from '@/components/ReferencePreview';
 
 import { useEffect, useState } from 'react';
@@ -100,8 +101,10 @@ const MODALITIES: {
   },
 ];
 
-function approveVideo(retry = false) {
-  return window.confirm(
+async function approveVideo(project?:string|null,retry = false) {
+  const summary=await checkBudget(project);
+  if(!summary)return false;
+  return window.confirm(summary +
     (retry ? '재실행은 별도 과금될 수 있습니다. 이전 작업의 완료 여부를 먼저 확인하세요.\n' : '') +
     'Kling 2.5 Turbo Standard · 5초 영상 1개\n' +
     '예상 비용 $0.1575 (기존 조회 단가 기준, 실제 요금은 달라질 수 있음)\n' +
@@ -123,6 +126,11 @@ async function queueReadyRun(id: string, modality: Modality, settings: Record<st
       },
     }).eq('id', id).eq('status', 'pending').contains('settings', { studio_preparing: true })
     .select('id').maybeSingle();
+  if(modality==='video')window.dispatchEvent(new Event('studio-budget'));
+  if(error?.message.includes('STUDIO_VIDEO_BUDGET_LIMIT')){
+    await supabase.from('ai_generation_runs').update({status:'cancelled'}).eq('id',id).eq('status','pending');
+    throw Error('월 예산 초과로 대기열 등록을 차단했습니다.');
+  }
   if (error || !data) throw new Error('대기열 등록을 확인하지 못했습니다. 목록을 새로고침해 상태를 확인하세요.');
 }
 
@@ -600,7 +608,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
       return;
     }
 
-    if (modality === 'video' && !approveVideo()) return;
+    if(modality==='video'){setSaving(true);if(!(await approveVideo(projectId))){setSaving(false);return;}}
     if (modality !== 'video' && modality !== 'image') return;
     setSaving(true);
     setError('');
@@ -743,7 +751,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         if (previousInputs?.filter(i => i.input_role === 'reference').length !== 1) {
           throw new Error('참조 이미지가 없습니다. 이미지를 선택해 새 요청을 만들어 주세요.');
         }
-        if (!approveVideo(true)) return;
+        if (!(await approveVideo(request.project_id,true))) return;
       } else if (request.modality !== 'image') {
         throw new Error('현재 이미지와 영상만 지원합니다.');
       }
@@ -1229,6 +1237,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   </p>
 )}
 
+        {modality==='video'&&projectId&&<VideoBudget project={projectId}/>}
         <div className="pt-4 border-t border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <p className="text-xs text-slate-500">
             {modality === 'video' && !videoReady ? '영상에 사용할 참조 이미지 한 장을 선택하세요.' : canPrepare

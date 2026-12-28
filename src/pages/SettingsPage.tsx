@@ -1,3 +1,4 @@
+import VideoBudget from '@/components/VideoBudget';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Loader2, User, Database, Plug, LogOut } from 'lucide-react';
@@ -115,7 +116,7 @@ export default function SettingsPage() {
 
   return (
     <div className="p-8 max-w-3xl mx-auto">
-      <h1 className="text-xl font-bold text-slate-100 mb-1">설정</h1>
+      <h1 className="text-xl font-bold text-slate-100 mb-1">설정</h1><VideoBudget edit/>
       <p className="text-sm text-slate-500 mb-8">계정과 앱 환경을 관리하세요.</p>
 
       <div className="space-y-4">
