@@ -1,3 +1,4 @@
+import BackupPanel from '@/components/BackupPanel';
 import VideoBudget from '@/components/VideoBudget';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -67,51 +68,6 @@ export default function SettingsPage() {
     showToast(error ? '저장하지 못했습니다.' : '프로필이 저장되었습니다.');
   }
 
-  async function handleExport() {
-    if (!user) return;
-    showToast('데이터 내보내기를 준비 중...');
-    const uid = user.id;
-    const [profile, ips, projects, characters, prompts, trends, trendAnalyses, records] =
-      await Promise.all([
-        supabase.from('profiles').select('*').eq('id', uid),
-        supabase.from('ips').select('*').eq('user_id', uid),
-        supabase.from('projects').select('*').eq('user_id', uid),
-        supabase.from('characters').select('*').eq('user_id', uid),
-        supabase.from('prompts').select('*').eq('user_id', uid),
-        supabase.from('trends').select('*').eq('user_id', uid),
-        supabase.from('trend_analyses').select('*').eq('user_id', uid),
-        supabase.from('performance_records').select('*').eq('user_id', uid),
-      ]);
-
-    const failed = [profile, ips, projects, characters, prompts, trends, trendAnalyses, records].find(
-      (r) => r.error
-    );
-    if (failed) {
-      showToast('내보내기 중 오류가 발생했습니다. 다시 시도해주세요.');
-      return;
-    }
-
-    const dump = {
-      exported_at: new Date().toISOString(),
-      profile: profile.data?.[0] ?? null,
-      ips: ips.data,
-      projects: projects.data,
-      characters: characters.data,
-      prompts: prompts.data,
-      trends: trends.data,
-      trend_analyses: trendAnalyses.data,
-      performance_records: records.data,
-    };
-    const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `studio-os-export-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('내보내기가 완료되었습니다.');
-  }
-
   if (loading) return <Spinner label="설정을 불러오는 중..." />;
 
   return (
@@ -163,14 +119,7 @@ export default function SettingsPage() {
             <Database size={15} className="text-accent" />
             데이터 관리
           </h2>
-          <p className="text-sm text-slate-500 mb-4">
-            모든 데이터는 안전하게 클라우드에 저장되며 브라우저를 새로고침해도 유지됩니다.
-            전체 데이터를 JSON 파일로 내보낼 수 있습니다.
-          </p>
-          <button className="btn-ghost" onClick={handleExport}>
-            <Database size={14} />
-            전체 데이터 내보내기 (JSON)
-          </button>
+          <BackupPanel/>
         </div>
 
         {/* Future integrations */}
