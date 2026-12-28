@@ -1,3 +1,4 @@
+import GenerationQueue from './GenerationQueue';
 import {
   NavLink,
   Outlet,
@@ -112,6 +113,7 @@ useEffect(() => {
             </NavLink>
           ))}
         </nav>
+        {user && <GenerationQueue key={user.id} uid={user.id}/> }
 
         <div className="border-t border-line p-3">
           <div className="flex items-center gap-2.5 px-2 py-1.5">
