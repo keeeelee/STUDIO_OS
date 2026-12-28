@@ -1,3 +1,5 @@
+import AIGenerationPage from '../pages/AIGenerationPage';
+import { useRef } from 'react';
 import SceneBoard from './SceneBoard';
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
@@ -27,7 +29,7 @@ export function useShotMedia(projectId?: string) {
       });
     return () => { current = false; };
   }, [projectId]);
-  return { assets, error };
+  return { assets, error, projectId, include:(asset:Asset)=>setAssets(list=>[asset,...list.filter(a=>a.id!==asset.id)]) };
 }
 
 function Preview({asset}: {asset: Asset}) {
@@ -46,12 +48,25 @@ function Preview({asset}: {asset: Asset}) {
     : <video controls preload="metadata" src={url} className={style}/>;
 }
 
-export default function ShotList({scene, media, change}: {
+export default function ShotList({scene, media, change, scriptId}: {
+  scriptId?:string;
   scene: ScriptScene;
   media: ReturnType<typeof useShotMedia>;
   change: (shots: ScriptShot[]) => void;
 }) {
   const shots = scene.shots ?? [];
+  const [task,setTask]=useState<{id:string;mode:'image'|'video'}|null>(null);
+  const panel=useRef<HTMLDialogElement>(null);
+  const active=shots.find(s=>s.id===task?.id);
+  useEffect(()=>{
+    const el=panel.current;
+    if(!el||!task)return;
+    el.showModal();
+    const old=document.body.style.overflow;
+    document.body.style.overflow='hidden';
+    return ()=>{el.close();document.body.style.overflow=old};
+  },[task]);
+  const close=()=>setTask(null);
   function move(index: number, offset: number) {
     const next = [...shots];
     const [item] = next.splice(index, 1);
@@ -67,6 +82,23 @@ export default function ShotList({scene, media, change}: {
       }])}><Plus size={14}/>쇼트 추가</button>
     </div>
     {shots.length > 0 && media.error && <p className="text-rose-400">{media.error}</p>}
+    {active && task && scriptId && media.projectId && <dialog ref={panel} onCancel={close}
+      aria-label="쇼트 제작" className="m-auto w-[95vw] max-w-5xl h-[92vh] overflow-y-auto overscroll-contain rounded-xl bg-ink-950 text-slate-200 backdrop:bg-black/70">
+      <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-ink-900 border-b border-line p-4">
+        <strong className="truncate text-sm">S{scene.scene_number} · 쇼트 {shots.indexOf(active)+1}　{active.description}</strong>
+        <button type="button" className="btn-secondary shrink-0" onClick={close}>쇼트로 돌아가기</button>
+      </div>
+      <div className="p-4"><AIGenerationPage context={{
+        projectId:media.projectId,scriptId,scene,shot:active,mode:task.mode,
+        adopt:asset=>{
+          media.include(asset);
+          change(shots.map(s=>s.id!==active.id?s:asset.media_type==='image'
+            ? {...s,imageId:asset.id}
+            : {...s,videoId:asset.id,trim:s.videoId===asset.id?s.trim:undefined}));
+          close();
+        }
+      }}/></div>
+    </dialog>}
     {shots.map((shot, i) => {
       const patch = (fields: Partial<ScriptShot>) => change(shots.map(s => s.id === shot.id ? {...s,...fields} : s));
       const has = (type: string, id?: string) => media.assets.some(a=>a.id === id && a.media_type === type);
@@ -77,6 +109,11 @@ export default function ShotList({scene, media, change}: {
           <button type="button" aria-label="위로" disabled={!i} className="disabled:opacity-25" onClick={()=>move(i,-1)}><ArrowUp size={16}/></button>
           <button type="button" aria-label="아래로" disabled={i===shots.length-1} className="disabled:opacity-25" onClick={()=>move(i,1)}><ArrowDown size={16}/></button>
           <button type="button" aria-label="쇼트 삭제" onClick={()=>{if(window.confirm('쇼트를 삭제할까요? 미디어 파일은 유지됩니다.')) change(shots.filter(s=>s.id!==shot.id));}}><Trash2 size={15}/></button>
+        </div>
+        <div className="flex flex-wrap gap-2 items-center">
+          <button type="button" disabled={!scriptId||!media.projectId} className="btn-secondary" onClick={()=>setTask({id:shot.id,mode:'image'})}>이미지 생성</button>
+          <button type="button" disabled={!scriptId||!media.projectId||!has('image',shot.imageId)} className="btn-secondary disabled:opacity-40" onClick={()=>setTask({id:shot.id,mode:'video'})}>기준 이미지로 영상 생성</button>
+          {!has('image',shot.imageId)&&<span className="text-slate-400">영상 제작 전 기준 이미지를 선택하세요.</span>}
         </div>
         <label className="block"><span className="label">연출 내용</span>
           <textarea rows={2} className="input" value={shot.description} onChange={e=>patch({description:e.target.value})}/>

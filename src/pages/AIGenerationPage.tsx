@@ -125,19 +125,24 @@ async function queueReadyRun(id: string, modality: Modality, settings: Record<st
   if (error || !data) throw new Error('대기열 등록을 확인하지 못했습니다. 목록을 새로고침해 상태를 확인하세요.');
 }
 
-export default function AIGenerationPage() {
+type ShotContext={
+  projectId:string;scriptId:string;scene:import('@/lib/types').ScriptScene;
+  shot:import('@/lib/types').ScriptShot;mode:'image'|'video';
+  adopt:(asset:MediaAsset)=>void;
+};
+export default function AIGenerationPage({context:ctx}:{context?:ShotContext}) {
     const [searchParams, setSearchParams] = useSearchParams();
-  const targetRunId = searchParams.get('runId');
+  const targetRunId = ctx?null:searchParams.get('runId');
   const { user } = useAuth();
   const [projects, setProjects] = useState<Project[]>([]);
   const [script, setScript] = useState<Script | null>(null);
 
-  const [projectId, setProjectId] = useState('');
-  const [shotId, setShotId] = useState('');
-  const [sceneId, setSceneId] = useState('');
-  const [modality, setModality] = useState<Modality>('image');
+  const [projectId, setProjectId] = useState(ctx?.projectId??'');
+  const [shotId, setShotId] = useState(ctx?.shot.id??'');
+  const [sceneId, setSceneId] = useState(ctx?.scene.id??'');
+  const [modality, setModality] = useState<Modality>(ctx?.mode??'image');
 const [referenceAssets, setReferenceAssets] = useState<MediaAsset[]>([]);
-const [selectedReferenceAssetId, setSelectedReferenceAssetId] = useState('');
+const [selectedReferenceAssetId, setSelectedReferenceAssetId] = useState(ctx?.mode==='video'?ctx.shot.imageId??'':'');
 const [referencePreviewUrls, setReferencePreviewUrls] = useState<Record<string, string>>({});
 const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   const [prompt, setPrompt] = useState('');
@@ -234,6 +239,18 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
       }))
     );
   }
+  async function adoptAsset(id:string){
+    if(!ctx||!user)return;
+    const {data,error:err}=await supabase.from('media_assets').select('*').eq('id',id)
+      .eq('user_id',user.id).eq('project_id',ctx.projectId).eq('asset_status','active')
+      .eq('media_type',ctx.mode).eq('bucket_id','studio-assets').maybeSingle();
+    if(err||!data){setError('미디어를 확인할 수 없습니다.');return;}
+    const previous=ctx.mode==='image'?ctx.shot.imageId:ctx.shot.videoId;
+    if(previous && previous!==id && !window.confirm(ctx.mode==='video'?'채택 영상을 교체하고 기존 재생 구간을 초기화할까요?':'기준 이미지를 교체할까요? 기존 영상은 유지됩니다.'))return;
+    if(!dialogRef.current?.open)return;
+    closeDetails();
+    ctx.adopt(data as MediaAsset);
+  }
   async function handleRegisterSelectedOutputs(
     request: GenerationRequest,
     run: GenerationRun,
@@ -258,6 +275,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
     setError('');
 
     let successCount = 0;
+    let registeredId='';
 
     try {
       for (const output of selectedOutputs) {
@@ -271,7 +289,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
           output,
         });
 
-        successCount++;
+        successCount++; registeredId=asset.id;
 
         setRequests((current) =>
           current.map((item) => ({
@@ -297,6 +315,10 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
       setRegisteringRunId(null);
     }
 
+    if(ctx && selectedOutputs.length===1 && registeredId && run.settings?.shot_id===ctx.shot.id){
+      await adoptAsset(registeredId);
+      return;
+    }
     if (successCount > 0) {
       setError(`${successCount}개 출력이 Media Library에 등록되었습니다.`);
     }
@@ -317,7 +339,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         const rows = (data ?? []) as Project[];
         setProjects(rows);
 
-        if (rows.length > 0) {
+        if (!ctx && rows.length > 0) {
           setProjectId(rows[0].id);
         }
       }
@@ -341,7 +363,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
     async function loadScript() {
       setLoadingScript(true);
       setScript(null);
-      setSceneId('');
+      if(!ctx)setSceneId('');
 
       const { data, error: fetchError } = await supabase
         .from('scripts')
@@ -380,7 +402,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
 
     const loadReferenceAssets = async () => {
       setLoadingReferenceAssets(true);
-      setSelectedReferenceAssetId('');
+      if(!ctx)setSelectedReferenceAssetId('');
 
       try {
         const { data, error } = await supabase
@@ -468,7 +490,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
     }
     return () => { dialog.close(); document.body.style.overflow = oldOverflow; };
   }, [openId, targetRunId]);
-  const scenes = script?.content?.scenes ?? [];
+  const scenes = ctx?[ctx.scene]:script?.content?.scenes ?? [];
   const shots = scenes.find(s => s.id === sceneId)?.shots ?? [];
   const selectedShot = shots.find(s => s.id === shotId);
   const videoReady = !loadingReferenceAssets && referenceAssets.some(a =>
@@ -518,7 +540,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
     setLoadingRequests(true);
 
     
-    const { data, error: fetchError } = await supabase
+    const historyQuery = supabase
       .from('ai_generations')
       .select(`
         id,
@@ -564,6 +586,8 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
       .limit(50);
+    if(ctx) historyQuery.eq('project_id',ctx.projectId).eq('scene_id',ctx.scene.id).eq('modality',ctx.mode);
+    const {data,error:fetchError}=await historyQuery;
 
 
     if (fetchError) {
@@ -582,12 +606,13 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
     }));
 
 
-      setRequests(rows as GenerationRequest[]);
+      setRequests((rows as GenerationRequest[]).filter(r=>!ctx || (r.project_id===ctx.projectId && r.script_id===ctx.scriptId && r.scene_id===ctx.scene.id && r.modality===ctx.mode && r.runs.some(run=>run.settings?.shot_id===ctx.shot.id))));
     }
 
     setLoadingRequests(false);
   }
   async function handleSaveRequest() {
+    if(ctx && script?.id!==ctx.scriptId)return;
     if (!user || !projectId || !prompt.trim() || saving ||
         (modality === 'video' && !videoReady)) {
       return;
@@ -859,7 +884,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   }, [watchingRuns, loadingRequests, saving, retryingRequestId, registeringRunId, requests]);
 
   const canPrepare =
-    Boolean(projectId) &&
+    (!ctx || script?.id===ctx.scriptId) && Boolean(projectId) &&
     (modality === 'image' || modality === 'video') &&
     Boolean(prompt.trim()) &&
     (modality !== 'video' || videoReady) &&
@@ -868,7 +893,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
 
   return (
     <div className="max-w-6xl mx-auto space-y-6 pb-12">
-      <div>
+      {!ctx && <> <div>
         <div className="flex items-center gap-2 mb-2">
           <div className="p-2 rounded-lg bg-accent/10 border border-accent/20">
             <WandSparkles size={20} className="text-accent" />
@@ -1072,12 +1097,12 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
             );
           })}
         </div>
-      </section>
-
+      </section></>}
+      {ctx && !loadingScript && script?.id!==ctx.scriptId && <p>대본 저장 상태를 확인하고 다시 열어 주세요.</p>}
       <section className="rounded-xl border border-line bg-ink-900 p-5 space-y-5">
         <div>
           <h2 className="text-base font-semibold text-slate-100">
-            03. 생성 설정
+            {ctx?(ctx.mode==='image'?'이미지 생성':'영상 생성 · 5초'):'03. 생성 설정'}
           </h2>
           <p className="text-xs text-slate-500 mt-1">
             AI에게 전달할 제작 지시사항을 입력하세요.
@@ -1256,7 +1281,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
       </section>
       <section className="card p-5 space-y-4">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-slate-100">04. 생성 요청 목록</h2>
+          <h2 className="text-base font-semibold text-slate-100">{ctx?'이 쇼트의 생성 요청':'04. 생성 요청 목록'}</h2>
           <button type="button" disabled={loadingRequests} onClick={loadRequests}
             className="text-xs text-accent disabled:opacity-60">{loadingRequests ? '갱신 중…' : '새로고침'}</button>
         </div>
@@ -1446,6 +1471,8 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
                             </div>
 
                             <p className="text-xs text-slate-400">
+                              {ctx && output.media_asset_id && run.settings?.shot_id===ctx.shot.id &&
+                                <button type="button" className="btn-primary mr-2" onClick={()=>void adoptAsset(output.media_asset_id!)}>이 쇼트에 채택</button>}
                               {output.media_asset_id ? '등록 완료' : output.status === 'available' ? '사용 가능' : output.status}
                             </p>
 
@@ -1535,7 +1562,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
                       >
                         {registeringRunId === run.id
                           ? '등록 중…'
-                          : '선택 결과 미디어 라이브러리에 등록'}
+                          : ctx && run.outputs.filter(o=>o.is_selected && o.status==='available' && !o.media_asset_id).length===1?'등록하고 이 쇼트에 채택':'선택 결과 미디어 라이브러리에 등록'}
                       </button>
                     </div>
                   )}

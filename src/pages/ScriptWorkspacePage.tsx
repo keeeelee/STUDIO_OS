@@ -1505,7 +1505,7 @@ onClick={() => {
                         </button>
                       </div>
                     </div>
-                    <ShotList scene={scene} media={shotMedia}
+                    <ShotList scene={scene} scriptId={script?.id} media={shotMedia}
                       change={shots => updateScene(scene.id, { shots })} />
                   </div>
                 )}
