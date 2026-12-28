@@ -48,7 +48,8 @@ function Preview({asset}: {asset: Asset}) {
     : <video controls preload="metadata" src={url} className={style}/>;
 }
 
-export default function ShotList({scene, media, change, scriptId}: {
+export default function ShotList({scene, media, change, scriptId,ratio}: {
+  ratio:string;
   scriptId?:string;
   scene: ScriptScene;
   media: ReturnType<typeof useShotMedia>;
@@ -76,7 +77,7 @@ export default function ShotList({scene, media, change, scriptId}: {
   return <div className="border-t border-line pt-4 space-y-3">
     <div className="flex flex-wrap gap-2 items-center justify-between">
       <h3 className="text-sm font-semibold">쇼트 리스트 · {shots.length}컷</h3>
-      {shots.length > 0 && <SceneBoard change={change} shots={shots} assets={media.assets} sceneNumber={scene.scene_number}/>}
+      {shots.length > 0 && <SceneBoard ratio={ratio} change={change} shots={shots} assets={media.assets} sceneNumber={scene.scene_number}/>}
       <button type="button" className="btn-secondary flex items-center gap-1" onClick={() => change([...shots, {
         id: crypto.randomUUID(), description:'', framing:'', camera:'', seconds:5,
       }])}><Plus size={14}/>쇼트 추가</button>

@@ -1505,7 +1505,7 @@ onClick={() => {
                         </button>
                       </div>
                     </div>
-                    <ShotList scene={scene} scriptId={script?.id} media={shotMedia}
+                    <ShotList ratio={project.aspect_ratio??'1:1'} scene={scene} scriptId={script?.id} media={shotMedia}
                       change={shots => updateScene(scene.id, { shots })} />
                   </div>
                 )}

@@ -494,6 +494,7 @@ async function processNext(userId: string, watch: boolean, stopping: () => boole
     comfyPrompt,
     undefined,
     referenceFilename,
+    claimed.settings?.aspect_ratio ?? '1:1',
   );
 
         console.log('ComfyUI 작업 ID:', promptId);

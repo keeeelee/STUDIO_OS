@@ -4,7 +4,7 @@ import type { ScriptShot, MediaAsset } from '@/lib/types';
 import { createMediaSignedUrl } from '@/lib/media';
 
 type Asset = Pick<MediaAsset, 'id' | 'storage_path' | 'media_type'>;
-type Props = { change:(shots:ScriptShot[])=>void; shots: ScriptShot[]; assets: Asset[]; sceneNumber: number };
+type Props = { ratio:string; change:(shots:ScriptShot[])=>void; shots: ScriptShot[]; assets: Asset[]; sceneNumber: number };
 const cut=(s:ScriptShot)=>s.trim && s.trim.videoId===s.videoId?s.trim:undefined;
 const lengthOf = (shot: ScriptShot) => cut(shot)?cut(shot)!.end-cut(shot)!.start: shot.seconds && shot.seconds > 0 ? shot.seconds : 5;
 const seconds = (n: number) => Number(n.toFixed(1)) + '초';
@@ -14,13 +14,13 @@ export default function SceneBoard(props: Props) {
   const total = props.shots.reduce((sum, shot) => sum + lengthOf(shot), 0);
   return <>
     <button type="button" className="btn-secondary flex items-center gap-2" onClick={() => setOpen(true)}>
-      <Clapperboard size={15}/>스토리보드 · 예상 {seconds(total)}
+      <Clapperboard size={15}/>스토리보드 · {props.ratio} · 예상 {seconds(total)}
     </button>
     {open && <Player {...props} total={total} close={() => setOpen(false)}/>}
   </>;
 }
 
-function Player({ change, shots, assets, sceneNumber, total, close }: Props & {total: number; close: () => void}) {
+function Player({ ratio, change, shots, assets, sceneNumber, total, close }: Props & {total: number; close: () => void}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [urls, setUrls] = useState<Record<string,string>>({});
@@ -117,7 +117,7 @@ function Player({ change, shots, assets, sceneNumber, total, close }: Props & {t
     setPlaying(false);
     setExporting(true);
     try{
-      const form=new FormData();
+      const form=new FormData(); form.append('ratio',ratio);
       if(shots.length>30)throw Error('한 번에 30쇼트까지 가능합니다.');
       form.append('cuts',JSON.stringify(shots.map(s=>[cut(s)?.start??0,lengthOf(s)])));
       let size=0;

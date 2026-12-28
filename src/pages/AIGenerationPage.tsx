@@ -101,6 +101,22 @@ const MODALITIES: {
   },
 ];
 
+async function ratioOK(id:string|undefined,ratio:string){
+  try{
+   if(!id)throw Error();
+   const {data}=await supabase.from('media_assets').select('bucket_id,storage_path').eq('id',id).single();
+   if(!data)throw Error();
+   const {data:link}=await supabase.storage.from(data.bucket_id).createSignedUrl(data.storage_path,120);
+   if(!link)throw Error();
+   const img=new window.Image();
+   img.src=link.signedUrl;
+   await img.decode();
+   const [w,h]=ratio.split(':').map(Number);
+   if(Math.abs(img.naturalWidth*h/(img.naturalHeight*w)-1)<0.001)return true;
+   alert('프로젝트 화면비 '+ratio+'에 맞는 기준 이미지를 선택하세요. 현재 '+img.naturalWidth+'×'+img.naturalHeight);
+  }catch{alert('참조 이미지 크기를 확인하지 못해 영상 요청을 중단했습니다.')}
+  return false;
+}
 async function approveVideo(project?:string|null,retry = false) {
   const summary=await checkBudget(project);
   if(!summary)return false;
@@ -488,6 +504,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   const selectedProject = projects.find(
     (project) => project.id === projectId
   );
+  const ratio=selectedProject?.aspect_ratio??'1:1';
   const filters = [['all','전체'],['processing','진행 중'],['pending','대기'],['succeeded','완료'],['failed','실패'],['cancelled','취소']];
   const labels: Record<string,string> = {pending:'대기',queued:'대기열',processing:'진행 중',succeeded:'완료',failed:'실패',cancelled:'취소',none:'실행 전'};
   const colors: Record<string,string> = {processing:'text-sky-300 bg-sky-400/10',queued:'text-amber-300 bg-amber-400/10',
@@ -608,7 +625,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
       return;
     }
 
-    if(modality==='video'){setSaving(true);if(!(await approveVideo(projectId))){setSaving(false);return;}}
+    if(modality==='video'){setSaving(true);if(!(await ratioOK(selectedReferenceAssetId,ratio))||!(await approveVideo(projectId))){setSaving(false);return;}}
     if (modality !== 'video' && modality !== 'image') return;
     setSaving(true);
     setError('');
@@ -697,7 +714,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         }
       }
 
-      await queueReadyRun(run.id, modality, selectedShot ? { shot_id: selectedShot.id } : {});
+      await queueReadyRun(run.id, modality, {aspect_ratio:ratio,...(selectedShot ? { shot_id: selectedShot.id } : {})});
       setSavedMessage(
         '대기열에 등록했습니다. 대기 중인 Worker가 순서대로 처리합니다.'
       );
@@ -751,6 +768,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         if (previousInputs?.filter(i => i.input_role === 'reference').length !== 1) {
           throw new Error('참조 이미지가 없습니다. 이미지를 선택해 새 요청을 만들어 주세요.');
         }
+        if(!await ratioOK(previousInputs?.find(i=>i.input_role==='reference')?.media_asset_id,projects.find(p=>p.id===request.project_id)?.aspect_ratio??'1:1'))return;
         if (!(await approveVideo(request.project_id,true))) return;
       } else if (request.modality !== 'image') {
         throw new Error('현재 이미지와 영상만 지원합니다.');
@@ -807,6 +825,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
       }
 
       const settings = { ...latestRun.settings };
+      settings.aspect_ratio=projects.find(p=>p.id===request.project_id)?.aspect_ratio??'1:1';
       delete settings.studio_preparing;
       delete settings.paid_video_run;
       await queueReadyRun(newRun.id, request.modality, settings);
@@ -1111,6 +1130,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
           />
         </div>
 
+        <p className="text-sm text-accent">프로젝트 화면비 · {ratio}</p>
         {selectedShot && (modality === 'image' || modality === 'video') && (
           <ShotCharacter key={[projectId, selectedProject?.ip_id, sceneId, shotId].join('/')}
             ip={selectedProject?.ip_id} names={scenes.find(s => s.id === sceneId)?.characters ?? []}

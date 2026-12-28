@@ -23,6 +23,8 @@ export default {
    let dir
    try{
     const form=await new Request('http://localhost/',{method:'POST',headers:{'content-type':req.headers['content-type']},body:req,duplex:'half'}).formData()
+    const ratio=form.get('ratio')||'1:1'
+    const sizeOut=ratio==='16:9'?'1920:1080':ratio==='9:16'?'1080:1920':'960:960'
     const clips=form.getAll('clip'),cuts=JSON.parse(form.get('cuts'))
     if(!clips.length||clips.length>30||cuts.length!==clips.length)throw Error('shots')
     dir=await mkdtemp(join(tmpdir(),'studio-'))
@@ -35,7 +37,7 @@ export default {
      frames+=n
      await writeFile(join(dir,i+'.mp4'),new Uint8Array(await file.arrayBuffer()))
      args.push('-protocol_whitelist','file','-f','mov','-ss',String(start),'-i',i+'.mp4')
-     filters.push('['+i+':v]setpts=PTS-STARTPTS,fps=24,scale=960:960:force_original_aspect_ratio=decrease,pad=960:960:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration='+length+',trim=end_frame='+n+',setpts=PTS-STARTPTS[v'+i+']')
+     filters.push('['+i+':v]setpts=PTS-STARTPTS,fps=24,scale='+sizeOut+':force_original_aspect_ratio=decrease,pad='+sizeOut+':(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration='+length+',trim=end_frame='+n+',setpts=PTS-STARTPTS[v'+i+']')
     }
     filters.push(clips.map((_,i)=>'[v'+i+']').join('')+'concat=n='+clips.length+':v=1:a=0,settb=1/24,setpts=N[out]')
     const opts={cwd:dir,timeout:300000,windowsHide:true}

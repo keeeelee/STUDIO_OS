@@ -71,6 +71,7 @@ export interface Prompt {
 }
 
 export interface Project {
+  aspect_ratio?: string;
   id: string;
   user_id: string;
   ip_id: string | null;

@@ -100,6 +100,7 @@ export async function submitImageGeneration(
   prompt: string,
   seed?: number,
   referenceFilename?: string,
+  ratio:string='1:1',
 ): Promise<string> {
   if (!prompt.trim()) {
     throw new Error('생성 프롬프트가 비어 있습니다.');
@@ -121,6 +122,14 @@ export async function submitImageGeneration(
 
   // RTX 4060 8GB 환경을 고려해 초기에는 한 장만 생성
   latentNode.inputs.batch_size = 1;
+  const [width,height]=ratio==='16:9'?[1024,576]:ratio==='9:16'?[576,1024]:[512,512];
+  latentNode.inputs.width=width;
+  latentNode.inputs.height=height;
+  const pose=workflow['80:75'];
+  if(!pose)throw Error('Missing pose input');
+  const scale={class_type:'ImageScale',inputs:{image:pose.inputs.image,width,height,upscale_method:'lanczos',crop:'center'}};
+  workflow['9901']=scale;
+  pose.inputs.image=['9901',0];
 
   if (referenceFilename) {
     const cannyImageNode = workflow['58'];

@@ -16,6 +16,7 @@ import { Field, StatusChip, PRODUCTION_STATUS_CHIP, SCRIPT_STATUS_CHIP } from '@
 import { useNavigate } from 'react-router-dom';
 
 interface ProjectForm {
+  aspect_ratio:string;
   title: string;
   ip_id: string;
   content_format: string;
@@ -30,6 +31,7 @@ interface ProjectForm {
 }
 
 const EMPTY_FORM: ProjectForm = {
+  aspect_ratio:'1:1',
   title: '',
   ip_id: '',
   content_format: CONTENT_FORMATS[0],
@@ -114,7 +116,7 @@ export default function ProjectsPage() {
       content_format: p.content_format || CONTENT_FORMATS[0],
       platform: p.platform || PLATFORMS[0],
       concept: p.concept,
-      script_status: p.script_status,
+      aspect_ratio:p.aspect_ratio??'1:1', script_status: p.script_status,
       production_status: p.production_status,
       planned_publish_date: p.planned_publish_date ?? '',
       production_notes: p.production_notes,
@@ -139,7 +141,7 @@ export default function ProjectsPage() {
       content_format: form.content_format,
       platform: form.platform,
       concept: form.concept,
-      script_status: form.script_status,
+      aspect_ratio:form.aspect_ratio, script_status: form.script_status,
       production_status: form.production_status,
       planned_publish_date: form.planned_publish_date || null,
       production_notes: form.production_notes,
@@ -428,6 +430,13 @@ export default function ProjectsPage() {
             </Field>
           </div>
           <div className="grid grid-cols-3 gap-4">
+            <Field label="화면비">
+              <select className="input" value={form.aspect_ratio} onChange={e=>setForm({...form,aspect_ratio:e.target.value})}>
+                <option value="1:1">1:1 · 정사각형</option>
+                <option value="16:9">16:9 · 가로</option>
+                <option value="9:16">9:16 · 세로</option>
+              </select>
+            </Field>
             <Field label="콘텐츠 포맷">
               <select
                 className="input"
