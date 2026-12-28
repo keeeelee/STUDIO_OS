@@ -1,3 +1,4 @@
+import ReferencePreview from '@/components/ReferencePreview';
 import { useEffect, useState, type ReactNode } from 'react';
 import { supabase } from '@/lib/supabase';
 import { createMediaSignedUrl } from '@/lib/media';
@@ -51,8 +52,8 @@ export function ReferencePicker({ip, value, change}: {
 }
 
 type Person = {id:string; name:string; visual_reference:string|null; reference_asset_id:string|null};
-export function ShotCharacter({ip,names,assets,urls,selected,choose,children}: {
-  ip?: string|null; names:string[]; assets:MediaAsset[]; urls:Record<string,string>;
+export function ShotCharacter({ip,names,assets,selected,choose,children}: {
+  ip?: string|null; names:string[]; assets:MediaAsset[];
   selected:string; choose:(id:string)=>void; children:(appearance:string)=>ReactNode;
 }) {
   const [people,setPeople] = useState<Person[]>([]);
@@ -84,7 +85,7 @@ export function ShotCharacter({ip,names,assets,urls,selected,choose,children}: {
       </select>
       {person && <p className="text-sm text-slate-300">{appearance || '캐릭터 메뉴에서 외형을 입력하세요.'}</p>}
       {image ? <div className="flex items-center gap-3">
-        {urls[image.id] && <img className="h-16 w-16 rounded object-cover" src={urls[image.id]} alt={image.name} />}
+        <ReferencePreview asset={image} small/>
         <button type="button" className="btn-primary" disabled={image.id === selected}
           onClick={() => choose(image.id)}>{image.id === selected ? '기준 이미지 선택됨' : '참조 이미지로 사용'}</button>
       </div> : person?.reference_asset_id && <p className="text-xs text-amber-300">현재 프로젝트에서 사용할 수 없는 이미지예요.</p>}

@@ -1,3 +1,4 @@
+import ReferencePreview from '@/components/ReferencePreview';
 
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -143,7 +144,6 @@ export default function AIGenerationPage({context:ctx}:{context?:ShotContext}) {
   const [modality, setModality] = useState<Modality>(ctx?.mode??'image');
 const [referenceAssets, setReferenceAssets] = useState<MediaAsset[]>([]);
 const [selectedReferenceAssetId, setSelectedReferenceAssetId] = useState(ctx?.mode==='video'?ctx.shot.imageId??'':'');
-const [referencePreviewUrls, setReferencePreviewUrls] = useState<Record<string, string>>({});
 const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [title, setTitle] = useState('');
@@ -394,7 +394,6 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
     if (!projectId || !user?.id) {
       setReferenceAssets([]);
       setSelectedReferenceAssetId('');
-      setReferencePreviewUrls({});
       return;
     }
 
@@ -418,30 +417,13 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
 
         const assets = (data ?? []) as MediaAsset[];
 
-        const entries = await Promise.all(
-          assets.map(async (asset) => {
-            const { data, error } = await supabase.storage
-              .from(asset.bucket_id)
-              .createSignedUrl(asset.storage_path, 3600);
-
-            if (error) {
-              console.error('참조 이미지 미리보기 URL 생성 실패:', error);
-            }
-
-            return [asset.id, data?.signedUrl ?? ''] as const;
-          }),
-        );
-
-        if (!cancelled) {
-          setReferenceAssets(assets);
-          setReferencePreviewUrls(Object.fromEntries(entries));
+        if (!cancelled) { setReferenceAssets(assets);
         }
       } catch (error) {
         console.error('참조 이미지 목록 조회 실패:', error);
 
         if (!cancelled) {
           setReferenceAssets([]);
-          setReferencePreviewUrls({});
           setError('참조 이미지 목록을 불러오지 못했습니다.');
         }
       } finally {
@@ -1124,7 +1106,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         {selectedShot && (modality === 'image' || modality === 'video') && (
           <ShotCharacter key={[projectId, selectedProject?.ip_id, sceneId, shotId].join('/')}
             ip={selectedProject?.ip_id} names={scenes.find(s => s.id === sceneId)?.characters ?? []}
-            assets={referenceAssets.filter(a => a.project_id === projectId)} urls={referencePreviewUrls}
+            assets={referenceAssets.filter(a => a.project_id === projectId)}
             selected={selectedReferenceAssetId} choose={setSelectedReferenceAssetId}>
             {appearance => <ShotDraft key={modality}
             context={{
@@ -1192,17 +1174,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
                         : 'border-line hover:border-slate-500'
                     }`}
                   >
-                    {referencePreviewUrls[asset.id] ? (
-                      <img
-                        src={referencePreviewUrls[asset.id]}
-                        alt={asset.name}
-                        className="aspect-square w-full object-cover"
-                      />
-                    ) : (
-                      <div className="aspect-square flex items-center justify-center bg-ink-950 text-slate-500">
-                        <Image size={24} />
-                      </div>
-                    )}
+                    <ReferencePreview asset={asset} priority={selected}/>
 
                     <div className="p-2">
                       <p className="truncate text-xs text-slate-300">
