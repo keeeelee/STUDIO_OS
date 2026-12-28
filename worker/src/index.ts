@@ -1,4 +1,4 @@
-import { startDraftServer } from './draft.js';
+import { draftEnglish, startDraftServer } from './draft.js';
 
 import { authenticateWorker } from './auth.js';
 import { supabase } from './supabase.js';
@@ -449,7 +449,12 @@ async function processNext(userId: string, watch: boolean, stopping: () => boole
     } else {
       // 한글 프롬프트는 LM Studio로 영어 변환 → 변환 모델을 내려 VRAM 확보
       console.log('\n=== 프롬프트 준비 ===');
-      const resolvedPrompt = await resolvePromptForComfy(prompt);
+      const editing=claimed.settings?.image_engine==='qwen_edit_2511';
+      const editText=editing && /[가-힣]/.test(prompt)
+        ? await draftEnglish({mode:'edit',notes:prompt}) : prompt;
+      const resolvedPrompt = editing
+        ? {text:editText,translated:false as const,model:'',removedFillers:[] as string[]}
+        : await resolvePromptForComfy(prompt);
 
       if (resolvedPrompt.translated) {
         console.log(`한글 → 영어 변환 완료 (모델: ${resolvedPrompt.model})`);
@@ -495,6 +500,7 @@ async function processNext(userId: string, watch: boolean, stopping: () => boole
     undefined,
     referenceFilename,
     claimed.settings?.aspect_ratio ?? '1:1',
+    editing,
   );
 
         console.log('ComfyUI 작업 ID:', promptId);

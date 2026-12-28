@@ -1,4 +1,5 @@
-﻿import { readFile } from 'node:fs/promises';
+﻿import { editGraph } from './qwenEdit.js';
+import { readFile } from 'node:fs/promises';
 
 const COMFYUI_URL = (
   process.env.COMFYUI_URL ?? 'http://127.0.0.1:8188'
@@ -101,12 +102,14 @@ export async function submitImageGeneration(
   seed?: number,
   referenceFilename?: string,
   ratio:string='1:1',
+  editing=false,
 ): Promise<string> {
   if (!prompt.trim()) {
     throw new Error('생성 프롬프트가 비어 있습니다.');
   }
 
-  const workflow = await loadWorkflow();
+  const workflow = editing ? await editGraph(prompt,referenceFilename,ratio,seed) : await loadWorkflow();
+  if(!editing){
 
   const promptNode = workflow['80:45'];
   const samplerNode = workflow['80:44'];
@@ -143,6 +146,7 @@ export async function submitImageGeneration(
 
     cannyImageNode.inputs.image = referenceFilename;
     poseImageNode.inputs.image = referenceFilename;
+  }
   }
 
   const response = await fetch(`${COMFYUI_URL}/prompt`, {

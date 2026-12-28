@@ -171,6 +171,8 @@ const [selectedReferenceAssetId, setSelectedReferenceAssetId] = useState(ctx?.mo
 const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [title, setTitle] = useState('');
+  const [editMode,setEditMode]=useState(false);
+  const editing=modality==='image' && editMode;
   const [outputCount, setOutputCount] = useState(1);
 
   const [loadingProjects, setLoadingProjects] = useState(true);
@@ -621,6 +623,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
     setLoadingRequests(false);
   }
   async function handleSaveRequest() {
+    if(editing && !chosen)return;
     if(ctx && script?.id!==ctx.scriptId)return;
     if (!user || !projectId || !prompt.trim() || saving ||
         (selectedReferenceAssetId && !chosen) || (modality === 'video' && !videoReady)) {
@@ -716,7 +719,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         }
       }
 
-      await queueReadyRun(run.id, modality, {aspect_ratio:ratio,...(selectedShot ? { shot_id: selectedShot.id } : {})});
+      await queueReadyRun(run.id, modality, {aspect_ratio:ratio,...(editing?{image_engine:'qwen_edit_2511'}:{}),...(selectedShot ? { shot_id: selectedShot.id } : {})});
       setSavedMessage(
         '대기열에 등록했습니다. 대기 중인 Worker가 순서대로 처리합니다.'
       );
@@ -899,7 +902,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   const canPrepare =
     (!ctx || script?.id===ctx.scriptId) && Boolean(projectId) &&
     (modality === 'image' || modality === 'video') &&
-    Boolean(prompt.trim()) && (!selectedReferenceAssetId || !!chosen) &&
+    Boolean(prompt.trim()) && (!editing || !!chosen) && (!selectedReferenceAssetId || !!chosen) &&
     (modality !== 'video' || videoReady) &&
     !loadingProjects &&
     !loadingScript;
@@ -1134,13 +1137,25 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
           />
         </div>
 
+        {modality==='image'&&<div className="space-y-2">
+          <div className="flex gap-2 flex-wrap">
+            {[false,true].map(v=><button type="button" disabled={saving} aria-pressed={editing===v} key={String(v)}
+              className={editing===v?'btn-primary':'btn-secondary'}
+              onClick={()=>{
+                if(editing===v)return;
+                setEditMode(v);setError('');setSavedMessage('');setOutputCount(1);
+                if(v&&!selectedReferenceAssetId&&selectedShot?.imageId)setSelectedReferenceAssetId(selectedShot.imageId);
+              }}>{v?'기준 이미지 편집 · Qwen':'새 이미지 생성 · Z-Image'}</button>)}
+          </div>
+          <p className="text-xs text-slate-400">{editing?'편집할 이미지 한 장을 확인하고 변경할 부분만 입력하세요. 원본과 화면비가 다르면 결과의 가장자리가 잘립니다.':'참조 이미지는 포즈에 활용됩니다.'}</p>
+        </div>}
         <p className="text-sm text-accent">프로젝트 화면비 · {ratio}</p>
         {selectedShot && (modality === 'image' || modality === 'video') && (
           <ShotCharacter key={[projectId, selectedProject?.ip_id, sceneId, shotId].join('/')}
             ip={selectedProject?.ip_id} names={scenes.find(s => s.id === sceneId)?.characters ?? []}
             assets={referenceAssets.filter(a => a.project_id === projectId)}
             selected={selectedReferenceAssetId} choose={setSelectedReferenceAssetId}>
-            {appearance => <ShotDraft key={modality}
+            {appearance => editing ? null : <ShotDraft key={modality}
             context={{
               userId: user?.id, mode: modality, action: selectedShot.description ?? '', appearance,
               framing: selectedShot.framing, camera: selectedShot.camera,
@@ -1155,13 +1170,13 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         )}
         <div>
           <label className="block text-xs font-medium text-slate-400 mb-2">
-            프롬프트 <span className="text-rose-400">*</span>
+            {editing?'편집 지시문 · 한글 입력 시 자동 영문 변환':'프롬프트'} <span className="text-rose-400">*</span>
           </label>
           <textarea
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
             rows={7}
-            placeholder="원하는 결과물의 장면, 인물, 분위기, 구도, 스타일 등을 자세히 작성하세요."
+            placeholder={editing?'예) 얼굴과 의상은 유지하고 카페 창가에 앉아 밖을 바라보게 해줘.':'원하는 결과물의 장면, 인물, 분위기, 구도, 스타일 등을 자세히 작성하세요.'}
             className="w-full resize-y rounded-lg border border-line bg-ink-950 px-3 py-3 text-sm text-slate-200 outline-none focus:border-accent placeholder:text-slate-600"
           />
           <p className="text-xs text-slate-500 mt-2">
@@ -1264,9 +1279,9 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         <div className="flex items-center gap-3 rounded-lg bg-ink-950 border border-line p-3">
           {chosen && <ReferencePreview asset={chosen} small/>}
           <div className="min-w-0 flex-1 text-xs">
-            <p className="text-accent font-semibold">{modality==='video'?'영상 첫 화면 · 5초 1개':'이미지 생성용 참조 · '+outputCount+'장 생성'} · {ratio}</p>
+            <p className="text-accent font-semibold">{modality==='video'?'영상 첫 화면 · 5초 1개':(editing?'Qwen 편집 원본 · ':'이미지 생성용 참조 · ')+outputCount+'장 생성'} · {ratio}</p>
             <p className="mt-1 truncate text-slate-300" title={chosen?.name}>
-              {chosen ? chosen.name : loadingReferenceAssets ? '이미지 확인 중…' : selectedReferenceAssetId ? '참조 이미지를 다시 선택하세요.' : modality==='video'?'첫 화면으로 쓸 이미지가 필요합니다.':'선택한 참조 없음 · 워크플로 기본 포즈 사용'}
+              {chosen ? chosen.name : loadingReferenceAssets ? '이미지 확인 중…' : selectedReferenceAssetId ? '참조 이미지를 다시 선택하세요.' : modality==='video'?'첫 화면으로 쓸 이미지가 필요합니다.':editing?'편집할 원본 이미지를 선택하세요.':'선택한 참조 없음 · 워크플로 기본 포즈 사용'}
             </p>
           </div>
           {selectedShot?.imageId && chosen?.id!==selectedShot.imageId && referenceAssets.some(a=>a.id===selectedShot.imageId) &&
@@ -1275,7 +1290,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         {modality==='video'&&projectId&&<VideoBudget project={projectId}/>}
         <div className="pt-4 border-t border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <p className="text-xs text-slate-500">
-            {modality === 'video' && !videoReady ? '영상에 사용할 참조 이미지 한 장을 선택하세요.' : canPrepare
+            {editing&&!chosen?'편집할 이미지를 선택하세요.':modality === 'video' && !videoReady ? '영상에 사용할 참조 이미지 한 장을 선택하세요.' : canPrepare
               ? '요청하면 실행 중인 Worker가 순서대로 처리합니다.'
               : '프로젝트와 프롬프트를 입력해야 합니다.'}
           </p>
@@ -1291,7 +1306,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   ) : (
     <WandSparkles size={16} />
   )}
-  {saving ? '저장 중...' : modality === 'video' ? '비용 확인 후 영상 요청' : '이미지 '+outputCount+'장 생성 요청'}
+  {saving ? '저장 중...' : modality === 'video' ? '비용 확인 후 영상 요청' : editing?'Qwen '+outputCount+'장 편집 요청':'이미지 '+outputCount+'장 생성 요청'}
 </button>
         </div>
       </section>
@@ -1434,7 +1449,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
                   <details className="text-xs text-slate-400">
                     <summary className="cursor-pointer hover:text-white">프롬프트 및 생성 설정</summary>
                     <p className="mt-3 whitespace-pre-wrap break-words text-sm text-slate-200">{run.prompt}</p>
-                    <p className="mt-2 break-all">{[run.provider, run.model, run.requested_output_count + '개 요청'].filter(Boolean).join(' · ')}</p>
+                    <p className="mt-2 break-all">{[run.settings?.image_engine==='qwen_edit_2511'?'Qwen Edit':run.provider, run.model, run.requested_output_count + '개 요청'].filter(Boolean).join(' · ')}</p>
                   </details>
                   <div className="space-y-3 border-t border-line pt-3">
                     <div className="flex items-center justify-between">
