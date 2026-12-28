@@ -10,8 +10,7 @@ export async function editGraph(prompt:string,filename:string|undefined,ratio:st
   graph['170:169'].inputs.seed=seed??Math.floor(Math.random()*Number.MAX_SAFE_INTEGER);
   if(!['1:1','16:9','9:16'].includes(ratio))throw Error('지원하지 않는 화면비입니다.');
   const [width,height]=ratio==='16:9'?[1280,720]:ratio==='9:16'?[720,1280]:[1024,1024];
-  graph['9902']={class_type:'ImageScale',inputs:{image:graph['195'].inputs.images,
-    width,height,upscale_method:'lanczos',crop:'center'}};
-  graph['195'].inputs.images=['9902',0];
+  graph['9902']={class_type:'EmptyImage',inputs:{width,height,batch_size:1,color:8421504}};
+  graph['170:156'].inputs.pixels=['9902',0];
   return graph;
 }
