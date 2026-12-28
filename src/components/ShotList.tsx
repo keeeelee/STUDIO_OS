@@ -61,7 +61,7 @@ export default function ShotList({scene, media, change}: {
   return <div className="border-t border-line pt-4 space-y-3">
     <div className="flex flex-wrap gap-2 items-center justify-between">
       <h3 className="text-sm font-semibold">쇼트 리스트 · {shots.length}컷</h3>
-      {shots.length > 0 && <SceneBoard shots={shots} assets={media.assets} sceneNumber={scene.scene_number}/>}
+      {shots.length > 0 && <SceneBoard change={change} shots={shots} assets={media.assets} sceneNumber={scene.scene_number}/>}
       <button type="button" className="btn-secondary flex items-center gap-1" onClick={() => change([...shots, {
         id: crypto.randomUUID(), description:'', framing:'', camera:'', seconds:5,
       }])}><Plus size={14}/>쇼트 추가</button>
@@ -93,7 +93,7 @@ export default function ShotList({scene, media, change}: {
             const selected = options.find(a=>a.id===shot[field]);
             return <div key={kind} className="min-w-0 space-y-2">
               <label className="block"><span className="label">{kind==='image'?'기준 이미지':'채택 영상'}</span>
-                <select className="input" value={shot[field] ?? ''} onChange={e=>patch({[field]:e.target.value || undefined})}>
+                <select className="input" value={shot[field] ?? ''} onChange={e=>patch({...(kind==="video"?{trim:undefined}:{}),[field]:e.target.value || undefined})}>
                   <option value="">미지정</option>
                   {shot[field] && !selected && <option disabled value={shot[field]}>파일 확인 필요</option>}
                   {[true,false].map(matches=><optgroup key={String(matches)} label={matches?'이 쇼트에서 생성':'프로젝트 미디어'}>

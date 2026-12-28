@@ -11,6 +11,7 @@ import {
   Loader2,
 } from 'lucide-react';
 
+import { useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { registerGeneratedOutput } from '@/lib/media';
 import type { MediaAsset, Project, Script } from '@/lib/types';
@@ -125,7 +126,7 @@ async function queueReadyRun(id: string, modality: Modality, settings: Record<st
 }
 
 export default function AIGenerationPage() {
-    const [searchParams] = useSearchParams();
+    const [searchParams, setSearchParams] = useSearchParams();
   const targetRunId = searchParams.get('runId');
   const { user } = useAuth();
   const [projects, setProjects] = useState<Project[]>([]);
@@ -439,29 +440,34 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
     useEffect(() => {
     loadRequests();
   }, [user?.id]);
-    useEffect(() => {
-    if (!targetRunId || requests.length === 0) return;
-
-    const matchedRequest = requests.find((request) =>
-      request.runs.some((run) => run.id === targetRunId)
-    );
-
-    if (matchedRequest) {
-      setSelectedRequestId(matchedRequest.id);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const closeDetails = () => {
+    setSelectedRequestId(null);
+    if (targetRunId) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('runId');
+      setSearchParams(next, {replace:true});
     }
-  }, [requests, targetRunId]);
-    useEffect(() => {
-    if (!targetRunId || !selectedRequestId) return;
-
-    const runElement = document.getElementById(
-      `generation-run-${targetRunId}`
-    );
-
-    runElement?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'center',
-    });
-  }, [targetRunId, selectedRequestId]);
+  };
+  const linkedId = targetRunId
+    ? requests.find(r => r.runs.some(run => run.id === targetRunId))?.id : undefined;
+  useEffect(() => {
+    if (linkedId) setSelectedRequestId(linkedId);
+  }, [linkedId, targetRunId]);
+  const openId = requests.find(r => r.id === selectedRequestId)?.id;
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || !openId) return;
+    const oldOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    dialog.showModal();
+    if (targetRunId) {
+      const row = document.getElementById('generation-run-' + targetRunId);
+      if (row) dialog.scrollTop = row.getBoundingClientRect().top - dialog.getBoundingClientRect().top - 96;
+    }
+    return () => { dialog.close(); document.body.style.overflow = oldOverflow; };
+  }, [openId, targetRunId]);
   const scenes = script?.content?.scenes ?? [];
   const shots = scenes.find(s => s.id === sceneId)?.shots ?? [];
   const selectedShot = shots.find(s => s.id === shotId);
@@ -470,18 +476,23 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   const selectedProject = projects.find(
     (project) => project.id === projectId
   );
-    const filteredRequests = requests.filter((request) => {
-    if (statusFilter === 'all') return true;
-
-    const latestRun = request.runs[0];
-    if (!latestRun) return false;
-
-    if (statusFilter === 'pending') {
-      return ['pending', 'queued'].includes(latestRun.status);
-    }
-
-    return latestRun.status === statusFilter;
-  });
+  const filters = [['all','전체'],['processing','진행 중'],['pending','대기'],['succeeded','완료'],['failed','실패'],['cancelled','취소']];
+  const labels: Record<string,string> = {pending:'대기',queued:'대기열',processing:'진행 중',succeeded:'완료',failed:'실패',cancelled:'취소',none:'실행 전'};
+  const colors: Record<string,string> = {processing:'text-sky-300 bg-sky-400/10',queued:'text-amber-300 bg-amber-400/10',
+    pending:'text-amber-300 bg-amber-400/10',succeeded:'text-accent bg-accent/10',failed:'text-rose-300 bg-rose-400/10'};
+  function matches(r: GenerationRequest, key: string) {
+    const status = r.runs[0]?.status;
+    return key === 'all' || status === key || (key === 'pending' && status === 'queued');
+  }
+  const visible = requests.filter(r => matches(r,statusFilter));
+  const active = (r: GenerationRequest) => matches(r,'processing') || matches(r,'pending');
+  const history = visible.filter(r => !active(r)).sort((a,b) =>
+    Date.parse(b.runs[0]?.created_at ?? b.created_at) - Date.parse(a.runs[0]?.created_at ?? a.created_at));
+  const groups = [
+    { label:'진행 중 · 대기열', items:[...visible.filter(r => matches(r,'processing')),
+      ...visible.filter(r => matches(r,'pending')).reverse()] },
+    { label:'최근 기록', items:showHistory ? history : history.slice(0,5) },
+  ];
 
   const selectedRequest = requests.find(
     (request) => request.id === selectedRequestId
@@ -557,7 +568,6 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
 
     if (fetchError) {
       setError(fetchError.message);
-      setRequests([]);
     } else {
       
     const rows = (data ?? []).map((item) => ({
@@ -1244,188 +1254,81 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
 </button>
         </div>
       </section>
-            <section className="rounded-xl border border-line bg-ink-900 p-5 space-y-5">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-slate-100">
-              04. 생성 요청 목록
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              저장된 생성 요청과 최신 실행 상태를 확인합니다.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={loadRequests}
-            disabled={loadingRequests}
-            className="text-xs text-accent hover:text-white disabled:opacity-50"
-          >
-            {loadingRequests ? '불러오는 중...' : '새로고침'}
-          </button>
+      <section className="card p-5 space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-base font-semibold text-slate-100">04. 생성 요청 목록</h2>
+          <button type="button" disabled={loadingRequests} onClick={loadRequests}
+            className="text-xs text-accent disabled:opacity-60">{loadingRequests ? '갱신 중…' : '새로고침'}</button>
         </div>
-
         <div className="flex flex-wrap gap-2">
-          {[
-            { id: 'all', label: '전체' },
-            { id: 'pending', label: '대기' },
-            { id: 'processing', label: '진행 중' },
-            { id: 'succeeded', label: '성공' },
-            { id: 'failed', label: '실패' },
-          ].map((filter) => (
-            <button
-              key={filter.id}
-              type="button"
-              onClick={() => setStatusFilter(filter.id)}
-              className={`rounded-lg px-3 py-2 text-xs font-medium border transition-colors ${
-                statusFilter === filter.id
-                  ? 'border-accent bg-accent/10 text-accent'
-                  : 'border-line bg-ink-950 text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {filter.label}
+          {filters.map(([key,label]) => (
+            <button key={key} type="button" aria-pressed={statusFilter === key}
+              onClick={() => { setStatusFilter(key); setShowHistory(false); }}
+              className={`rounded-lg border px-3 py-1.5 text-xs transition-colors ${statusFilter === key
+                ? 'border-accent/50 text-accent bg-accent/10' : 'border-line text-slate-400 hover:text-white'}`}>
+              {label} <span className="ml-1 tabular-nums">{requests.filter(r => matches(r,key)).length}</span>
             </button>
           ))}
         </div>
-        {loadingRequests ? (
-          <div className="flex items-center gap-2 text-sm text-slate-500">
-            <Loader2 size={16} className="animate-spin" />
-            요청 목록을 불러오는 중...
-          </div>
-        ) : requests.length === 0 ? (
-          <p className="text-sm text-slate-500 py-6 text-center">
-            저장된 생성 요청이 없습니다.
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {filteredRequests.map((request) => {
-              const latestRun = request.runs[0];
-
-              const statusLabel: Record<string, string> = {
-                pending: '대기 중',
-                queued: '대기열',
-                processing: '진행 중',
-                succeeded: '성공',
-                failed: '실패',
-                cancelled: '취소됨',
-              };
-
-              const modalityLabel: Record<Modality, string> = {
-                image: '이미지',
-                video: '영상',
-                audio: '오디오',
-                music: '음악',
-              };
-
-              return (
-                <div
-                  key={request.id}
-                  className="rounded-lg border border-line bg-ink-950 p-4 space-y-3"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-semibold text-slate-100">
-                        {request.title || '이름 없는 생성 요청'}
-                      </p>
-                      <p className="text-xs text-slate-500 mt-1">
-                        {modalityLabel[request.modality]} ·{' '}
-                        {request.runs.length > 0
-                          ? `${request.runs.length}회 실행 이력`
-                          : '실행 이력 없음'}
-                      </p>
-                    </div>
-
-                    <span className="text-xs rounded-full border border-line px-2.5 py-1 text-slate-300 w-fit">
-                      {latestRun
-                        ? statusLabel[latestRun.status] ?? latestRun.status
-                        : '실행 이력 없음'}
+        {visible.length === 0 && <p className="py-5 text-center text-sm text-slate-400">
+          {loadingRequests ? '불러오는 중…' : '해당하는 생성 요청이 없습니다.'}</p>}
+        {groups.map(({label,items}) => items.length > 0 && (
+          <div key={label}>
+            <h3 className="mb-2 text-xs font-medium text-slate-400">{label} · {items.length}건</h3>
+            <div className="divide-y divide-line overflow-hidden rounded-xl border border-line">
+              {items.map(request => {
+                const run = request.runs[0];
+                const state = run?.status ?? 'none';
+                const kind = MODALITIES.find(m => m.id === request.modality);
+                const Icon = kind?.icon ?? Image;
+                const project = projects.find(p => p.id === request.project_id)?.title;
+                const registered = run?.outputs.filter(o => o.media_asset_id).length;
+                return <button key={request.id} type="button" aria-haspopup="dialog"
+                  onClick={() => { setError(''); setSavedMessage(''); setSelectedRequestId(request.id); }}
+                  className="flex w-full items-center gap-3 bg-ink-950 px-3 py-3 text-left hover:bg-ink-800 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
+                  <span className="rounded-lg bg-ink-800 p-2 text-slate-300"><Icon size={16}/></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-slate-100">{request.title || '이름 없는 요청'}</span>
+                    <span className="mt-1 block truncate text-xs text-slate-400">
+                      {[project,kind?.label,new Date(run?.created_at ?? request.created_at).toLocaleString('ko-KR',
+                        {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}),
+                        registered ? '등록 ' + registered + '개' : ''].filter(Boolean).join(' · ')}
                     </span>
-                  </div>
-
-                  {latestRun && (
-                    <>
-                      <p className="text-xs text-slate-400 leading-relaxed whitespace-pre-wrap break-words">
-                        {latestRun.prompt.length > 180
-                          ? `${latestRun.prompt.slice(0, 180)}...`
-                          : latestRun.prompt}
-                      </p>
-
-                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
-                        <span>실행 #{latestRun.run_number}</span>
-                        <span>요청 결과 {latestRun.requested_output_count}개</span>
-                        <span>
-                          {new Date(request.created_at).toLocaleString('ko-KR')}
-                        </span>
-                      </div>
-                    </>
-                  )}
-                                    <div className="flex justify-end border-t border-line pt-3">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedRequestId(request.id)}
-                      className="rounded-lg border border-line px-3 py-2 text-xs font-medium text-slate-300 hover:bg-ink-900 hover:text-white transition-colors"
-                    >
-                      상세 보기
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                  </span>
+                  <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs ${colors[state] ?? 'text-slate-400 bg-ink-800'}`}>
+                    {labels[state] ?? state}
+                  </span>
+                  <span className="hidden sm:inline text-xs text-slate-400">상세 보기 ›</span>
+                </button>;
+              })}
+            </div>
           </div>
-        )}
-                {selectedRequest && (
-          <div className="mt-4 rounded-xl border border-line bg-ink-950 p-5 space-y-5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-slate-100">
-                Generation Request Details
-              </h3>
-              <button
-                type="button"
-                onClick={() => setSelectedRequestId(null)}
-                className="rounded-lg border border-line px-3 py-2 text-xs text-slate-300 hover:bg-ink-900"
-              >
-                Close
-              </button>
+        ))}
+        {history.length > 5 && <button type="button" aria-expanded={showHistory}
+          className="w-full rounded-lg border border-line py-2.5 text-xs text-slate-300 hover:bg-ink-800"
+          onClick={() => setShowHistory(!showHistory)}>
+          {showHistory ? '지난 기록 접기' : '지난 기록 ' + (history.length - 5) + '건 더 보기'}
+        </button>}
+        {requests.length === 50 && <p className="text-xs text-slate-500">최근 요청 50건 기준</p>}
+        {selectedRequest && (
+          <dialog ref={dialogRef} aria-labelledby="request-heading" onCancel={closeDetails}
+            onClick={e => { if (e.target === e.currentTarget) closeDetails(); }}
+            className="fixed inset-0 m-auto w-[94vw] max-w-3xl max-h-[88vh] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-ink-900 p-0 text-slate-200 shadow-2xl backdrop:bg-black/70">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-line bg-ink-900 px-5 py-4">
+              <div className="min-w-0">
+                <h3 id="request-heading" className="truncate text-base font-semibold">{selectedRequest.title || '생성 요청 상세'}</h3>
+                <p className="mt-1 truncate text-xs text-slate-400">
+                  {[selectedRequestProject?.title, MODALITIES.find(m => m.id === selectedRequest.modality)?.label,
+                    new Date(selectedRequest.created_at).toLocaleString('ko-KR')].filter(Boolean).join(' · ')}
+                </p>
+              </div>
+              <button type="button" onClick={closeDetails} className="shrink-0 rounded-lg border border-line px-3 py-2 text-xs hover:bg-ink-800">닫기</button>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-              <div>
-                <p className="text-xs text-slate-500">Title</p>
-                <p className="text-slate-200">{selectedRequest.title}</p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Project</p>
-                <p className="text-slate-200">
-                  {selectedRequestProject?.title ?? selectedRequest.project_id}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Script ID</p>
-                <p className="text-slate-200 break-all">
-                  {selectedRequest.script_id ?? 'None'}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Scene ID</p>
-                <p className="text-slate-200 break-all">
-                  {selectedRequest.scene_id ?? 'None'}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Modality</p>
-                <p className="text-slate-200">{selectedRequest.modality}</p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Created</p>
-                <p className="text-slate-200">
-                  {new Date(selectedRequest.created_at).toLocaleString('ko-KR')}
-                </p>
-              </div>
-            </div>
-
-                        <div className="border-t border-line pt-4 space-y-4">
+            <div className="space-y-4 p-5">
+              {(error || savedMessage) && <p role="status" className="break-words text-sm text-slate-200">{error || savedMessage}</p>}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h4 className="text-sm font-semibold text-slate-200">
-                  Execution History ({selectedRequest.runs.length})
+                  실행 이력 ({selectedRequest.runs.length})
                 </h4>
 
                                 <button
@@ -1466,10 +1369,10 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
                                     <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <span className="text-sm font-medium text-slate-200">
-                        Run #{run.run_number}
+                        실행 #{run.run_number}
                       </span>
                       <span className="text-xs text-slate-400">
-                        {run.status}
+                        {labels[run.status] ?? run.status}
                       </span>
                     </div>
 
@@ -1487,40 +1390,20 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
                     )}
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                    <div>
-                      <p className="text-slate-500">Provider</p>
-                      <p className="text-slate-300">{run.provider}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500">Model</p>
-                      <p className="text-slate-300">{run.model}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500">Output Count</p>
-                      <p className="text-slate-300">
-                        {run.requested_output_count}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div>
-                    <p className="text-xs text-slate-500 mb-1">Prompt</p>
-                    <p className="text-sm text-slate-300 whitespace-pre-wrap break-words">
-                      {run.prompt}
-                    </p>
-                  </div>
-
-
+                  <details className="text-xs text-slate-400">
+                    <summary className="cursor-pointer hover:text-white">프롬프트 및 생성 설정</summary>
+                    <p className="mt-3 whitespace-pre-wrap break-words text-sm text-slate-200">{run.prompt}</p>
+                    <p className="mt-2 break-all">{[run.provider, run.model, run.requested_output_count + '개 요청'].filter(Boolean).join(' · ')}</p>
+                  </details>
                   <div className="space-y-3 border-t border-line pt-3">
                     <div className="flex items-center justify-between">
                       <h4 className="text-sm font-medium text-slate-200">
-                        Output Candidates
+                        생성 결과
                       </h4>
                                            <span className="text-xs text-slate-500">
-                        {run.outputs.filter((output) => output.is_selected).length} selected
+                        {run.outputs.filter((output) => output.is_selected).length}개 선택
                         {' · '}
-                        {run.outputs.length} / {run.requested_output_count} outputs
+                        {run.outputs.length} / {run.requested_output_count}개
                       </span>
                     </div>
 
@@ -1542,7 +1425,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
                           >
                                                         <div className="flex items-center justify-between">
                               <span className="text-sm text-slate-200">
-                                Output #{output.output_index}
+                                결과 #{output.output_index}
                               </span>
 
                               <label className="flex items-center gap-2 text-xs text-slate-300">
@@ -1558,12 +1441,12 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
                                   }
                                   className="rounded border-line bg-panel"
                                 />
-                                Select
+                                선택
                               </label>
                             </div>
 
                             <p className="text-xs text-slate-400">
-                              {output.status}
+                              {output.media_asset_id ? '등록 완료' : output.status === 'available' ? '사용 가능' : output.status}
                             </p>
 
                             <p className="text-xs text-slate-400 break-all">
@@ -1580,10 +1463,10 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
                                   className="rounded-lg border border-line px-3 py-1.5 text-xs text-slate-300 hover:bg-panel disabled:opacity-50"
                                 >
                                   {previewLoadingId === output.id
-                                    ? 'Loading preview...'
+                                    ? '불러오는 중…'
                                     : previewUrls[output.id]
-                                      ? 'Preview loaded'
-                                      : 'Preview'}
+                                      ? '미리보기 열림'
+                                      : '미리보기'}
                                 </button>
                               )}
 
@@ -1651,15 +1534,15 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
                         className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
                       >
                         {registeringRunId === run.id
-                          ? 'Registering...'
-                          : 'Register Selected to Media Library'}
+                          ? '등록 중…'
+                          : '선택 결과 미디어 라이브러리에 등록'}
                       </button>
                     </div>
                   )}
 
                   {run.error_message && (
                     <div>
-                      <p className="text-xs text-red-400 mb-1">Error</p>
+                      <p className="text-xs text-red-400 mb-1">오류</p>
                       <p className="text-sm text-red-300 whitespace-pre-wrap">
                         {run.error_message}
                       </p>
@@ -1668,20 +1551,20 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
 
                   <div className="text-xs text-slate-500 space-y-1">
                     <p>
-                      Started: {run.started_at
+                      시작  {run.started_at
                         ? new Date(run.started_at).toLocaleString('ko-KR')
-                        : 'Not started'}
+                        : '시작 전'}
                     </p>
                     <p>
-                      Completed: {run.completed_at
+                      완료  {run.completed_at
                         ? new Date(run.completed_at).toLocaleString('ko-KR')
-                        : 'Not completed'}
+                        : '미완료'}
                     </p>
                   </div>
                 </div>
               ))}
             </div>
-          </div>
+          </dialog>
         )}
       </section>
     </div>
