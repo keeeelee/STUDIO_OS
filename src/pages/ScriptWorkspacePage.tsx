@@ -1,5 +1,5 @@
 
-import ShotList, { useShotMedia } from '@/components/ShotList';
+import ShotList, { ShotProgress, useShotMedia } from '@/components/ShotList';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -1288,7 +1288,7 @@ onClick={() => {
                     </span>
                     <span className="min-w-0">
                       <span className="block text-sm font-semibold text-slate-200">
-                        Scene {scene.scene_number}
+                        Scene {scene.scene_number}<ShotProgress scene={scene} media={shotMedia}/>
                       </span>
                       <span className="mt-0.5 block truncate text-xs text-slate-500">
                         {scene.location || '장소 미지정'} ·{' '}

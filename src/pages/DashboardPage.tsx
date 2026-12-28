@@ -22,8 +22,8 @@ interface DashboardData {
   ips: Ip[];
   projects: Project[];
   trends: Trend[];
-  prompts: { id: string }[];
-  characters: { id: string }[];
+  promptCount: number;
+  characterCount: number;
   records: PerformanceRecord[];
 }
 
@@ -57,24 +57,11 @@ export default function DashboardPage() {
       ips: ipRes.data ?? [],
       projects: projectRes.data ?? [],
       trends: trendRes.data ?? [],
-      prompts: [],
-      characters: [],
+      promptCount: promptRes.count ?? 0,
+      characterCount: charRes.count ?? 0,
       records: recordRes.data ?? [],
     });
-    // counts via head requests need separate handling; fetch actual lists for counts
-    const [promptAll, charAll] = await Promise.all([
-      supabase.from('prompts').select('id'),
-      supabase.from('characters').select('id'),
-    ]);
-    setData((prev) =>
-      prev
-        ? {
-            ...prev,
-            prompts: promptAll.data ?? [],
-            characters: charAll.data ?? [],
-          }
-        : prev
-    );
+
     setLoading(false);
   }
 
@@ -99,6 +86,10 @@ export default function DashboardPage() {
   }));
   const maxStatus = Math.max(...statusCounts.map((s) => s.count), 1);
 
+  let lastId:string|null=null;
+  try{if(user)lastId=localStorage.getItem('studio:last-project:'+user.id)}catch{ /* storage unavailable */ }
+  const last=data.projects.find(p=>p.id===lastId);
+  const resume=last??activeProjects[0]??data.projects[0];
   const recentProjects = data.projects.slice(0, 5);
   const recentTrends = data.trends.slice(0, 4);
 
@@ -110,8 +101,8 @@ export default function DashboardPage() {
   const stats = [
     { label: '총 IP', value: String(data.ips.length), icon: <Boxes size={16} />, to: '/ips' },
     { label: '진행 중 프로젝트', value: String(activeProjects.length), icon: <Clapperboard size={16} />, to: '/projects' },
-    { label: '캐릭터', value: String(data.characters.length), icon: <Users size={16} />, to: '/characters' },
-    { label: '프롬프트', value: String(data.prompts.length), icon: <FileCode2 size={16} />, to: '/prompts' },
+    { label: '캐릭터', value: String(data.characterCount), icon: <Users size={16} />, to: '/characters' },
+    { label: '프롬프트', value: String(data.promptCount), icon: <FileCode2 size={16} />, to: '/prompts' },
     { label: '등록된 트렌드', value: String(data.trends.length), icon: <TrendingUp size={16} />, to: '/trends' },
   ];
 
@@ -126,6 +117,15 @@ export default function DashboardPage() {
         </p>
       </div>
 
+      {resume && <Link to={'/projects/'+resume.id}
+        className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-accent/20 bg-accent/5 p-5 hover:border-accent/50">
+        <div className="min-w-0 flex-1">
+          <p className="text-xs text-accent">{last?'마지막으로 연 프로젝트':'최근 프로젝트'}</p>
+          <h2 className="mt-1 truncate text-lg font-semibold text-slate-100">{resume.title}</h2>
+          <p className="mt-1 text-xs text-slate-400">{resume.aspect_ratio||'1:1'} · {resume.production_status}</p>
+        </div>
+        <span className="btn-primary">{last?'작업 이어가기':'프로젝트 열기'} <ArrowRight size={15}/></span>
+      </Link>}
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
         {stats.map((s) => (
@@ -223,7 +223,7 @@ export default function DashboardPage() {
               {recentProjects.map((p) => (
                 <Link
                   key={p.id}
-                  to="/projects"
+                  to={'/projects/'+p.id}
                   className="flex items-center justify-between rounded-lg border border-line bg-ink-900 px-3.5 py-2.5 hover:border-line-strong transition-colors"
                 >
                   <div className="min-w-0">

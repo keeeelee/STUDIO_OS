@@ -171,7 +171,7 @@ const [selectedReferenceAssetId, setSelectedReferenceAssetId] = useState(ctx?.mo
 const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [title, setTitle] = useState('');
-  const [outputCount, setOutputCount] = useState(4);
+  const [outputCount, setOutputCount] = useState(1);
 
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [loadingScript, setLoadingScript] = useState(false);
@@ -499,6 +499,8 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   const scenes = ctx?[ctx.scene]:script?.content?.scenes ?? [];
   const shots = scenes.find(s => s.id === sceneId)?.shots ?? [];
   const selectedShot = shots.find(s => s.id === shotId);
+  const historyHeading=useRef<HTMLHeadingElement>(null);
+  const chosen=referenceAssets.find(a=>a.project_id===projectId && a.id===selectedReferenceAssetId);
   const videoReady = !loadingReferenceAssets && referenceAssets.some(a =>
     a.project_id === projectId && a.id === selectedReferenceAssetId);
   const selectedProject = projects.find(
@@ -621,7 +623,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   async function handleSaveRequest() {
     if(ctx && script?.id!==ctx.scriptId)return;
     if (!user || !projectId || !prompt.trim() || saving ||
-        (modality === 'video' && !videoReady)) {
+        (selectedReferenceAssetId && !chosen) || (modality === 'video' && !videoReady)) {
       return;
     }
 
@@ -718,7 +720,9 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
       setSavedMessage(
         '대기열에 등록했습니다. 대기 중인 Worker가 순서대로 처리합니다.'
       );
-            await loadRequests();
+      setStatusFilter('all');
+      await loadRequests();
+      historyHeading.current?.scrollIntoView({block:'nearest'});
     } catch (saveError) {
       setError(
         saveError instanceof Error
@@ -895,7 +899,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   const canPrepare =
     (!ctx || script?.id===ctx.scriptId) && Boolean(projectId) &&
     (modality === 'image' || modality === 'video') &&
-    Boolean(prompt.trim()) &&
+    Boolean(prompt.trim()) && (!selectedReferenceAssetId || !!chosen) &&
     (modality !== 'video' || videoReady) &&
     !loadingProjects &&
     !loadingScript;
@@ -1079,14 +1083,14 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {MODALITIES.map((item) => {
             const Icon = item.icon;
-            const active = modality === item.id;
+            const active = modality === item.id; const unavailable=item.id==='audio'||item.id==='music';
 
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setModality(item.id)}
-                className={`text-left rounded-xl border p-4 transition-colors ${
+                disabled={unavailable} onClick={() => setModality(item.id)}
+                className={`text-left rounded-xl border p-4 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                   active
                     ? 'border-accent bg-accent/10'
                     : 'border-line bg-ink-950 hover:border-slate-600'
@@ -1100,7 +1104,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
                   {item.label}
                 </p>
                 <p className="text-xs text-slate-500 mt-1">
-                  {item.description}
+                  {unavailable?'준비 중':item.description}
                 </p>
               </button>
             );
@@ -1257,11 +1261,22 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   </p>
 )}
 
+        <div className="flex items-center gap-3 rounded-lg bg-ink-950 border border-line p-3">
+          {chosen && <ReferencePreview asset={chosen} small/>}
+          <div className="min-w-0 flex-1 text-xs">
+            <p className="text-accent font-semibold">{modality==='video'?'영상 첫 화면 · 5초 1개':'이미지 생성용 참조 · '+outputCount+'장 생성'} · {ratio}</p>
+            <p className="mt-1 truncate text-slate-300" title={chosen?.name}>
+              {chosen ? chosen.name : loadingReferenceAssets ? '이미지 확인 중…' : selectedReferenceAssetId ? '참조 이미지를 다시 선택하세요.' : modality==='video'?'첫 화면으로 쓸 이미지가 필요합니다.':'선택한 참조 없음 · 워크플로 기본 포즈 사용'}
+            </p>
+          </div>
+          {selectedShot?.imageId && chosen?.id!==selectedShot.imageId && referenceAssets.some(a=>a.id===selectedShot.imageId) &&
+            <button type="button" className="btn-secondary" onClick={()=>setSelectedReferenceAssetId(selectedShot.imageId??'')}>쇼트 기준 이미지 사용</button>}
+        </div>
         {modality==='video'&&projectId&&<VideoBudget project={projectId}/>}
         <div className="pt-4 border-t border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <p className="text-xs text-slate-500">
             {modality === 'video' && !videoReady ? '영상에 사용할 참조 이미지 한 장을 선택하세요.' : canPrepare
-              ? '요청을 저장한 뒤 Worker에서 실행하세요.'
+              ? '요청하면 실행 중인 Worker가 순서대로 처리합니다.'
               : '프로젝트와 프롬프트를 입력해야 합니다.'}
           </p>
 
@@ -1276,13 +1291,13 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   ) : (
     <WandSparkles size={16} />
   )}
-  {saving ? '저장 중...' : modality === 'video' ? '비용 확인 후 영상 요청' : '생성 요청 저장'}
+  {saving ? '저장 중...' : modality === 'video' ? '비용 확인 후 영상 요청' : '이미지 '+outputCount+'장 생성 요청'}
 </button>
         </div>
       </section>
       <section className="card p-5 space-y-4">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-slate-100">{ctx?'이 쇼트의 생성 요청':'04. 생성 요청 목록'}</h2>
+          <h2 ref={historyHeading} className="text-base font-semibold text-slate-100">{ctx?'이 쇼트의 생성 요청':'04. 생성 요청 목록'}</h2>
           <button type="button" disabled={loadingRequests} onClick={loadRequests}
             className="text-xs text-accent disabled:opacity-60">{loadingRequests ? '갱신 중…' : '새로고침'}</button>
         </div>

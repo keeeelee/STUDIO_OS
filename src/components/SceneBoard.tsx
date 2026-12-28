@@ -144,6 +144,7 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close }: Pro
     }catch(e){window.alert(e instanceof Error?e.message:'내보내기 실패');}
     finally{setExporting(false);}
   }
+  const missing=shots.flatMap((s,i)=>assets.some(a=>a.id===s.videoId&&a.media_type==='video')?[]:[i+1]);
   const control = 'p-2 hover:text-accent disabled:opacity-30';
   return <dialog ref={dialog} onCancel={close}
     aria-label="장면 스토리보드"
@@ -151,11 +152,14 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close }: Pro
     <header className="flex items-center gap-3 mb-3">
       <strong className="text-sm">Scene {sceneNumber} · 쇼트 {index+1}/{shots.length}</strong>
       <span className="flex-1 text-xs text-slate-400">예상 {seconds(total)}</span>
-      <button type="button" className="btn-primary disabled:opacity-50" disabled={exporting||!!draft} onClick={exportMovie}>
+      <button type="button" className="btn-primary disabled:opacity-50" disabled={exporting||!!draft||missing.length>0||shots.length>30} onClick={exportMovie}>
         {exporting?'내보내는 중…':'MP4 내보내기'}
       </button>
       <button type="button" className={control} onClick={close} aria-label="닫기"><X size={18}/></button>
     </header>
+    {missing.length>0 && <p className="mb-3 text-xs text-amber-300">MP4 내보내기 전 쇼트 {missing.join(', ')}에 채택 영상을 지정하세요.</p>}
+    {shots.length>30 && <p className="mb-3 text-xs text-amber-300">MP4는 최대 30쇼트까지 내보낼 수 있습니다.</p>}
+    {draft && <p className="mb-3 text-xs text-amber-300">재생하거나 내보내려면 구간을 적용하거나 취소하세요.</p>}
     <div className="relative grid place-items-center bg-black h-[45vh] rounded-lg overflow-hidden">
       {clip ? <video key={take} ref={video} className="absolute w-full h-full object-contain" muted playsInline preload="auto"
         src={clip} onLoadedMetadata={e=>{

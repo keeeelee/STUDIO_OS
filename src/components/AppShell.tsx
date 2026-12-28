@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useUnsavedChanges } from '@/context/UnsavedChangesContext';
+const SECTIONS:Record<string,string>={'/ips':'창작 자산','/projects':'제작','/trends':'분석','/settings':'시스템'};
 const NAV = [
   { to: '/', label: '대시보드', icon: LayoutDashboard, end: true },
   { to: '/ips', label: 'IP 라이브러리', icon: Boxes },
@@ -43,6 +44,12 @@ const {
   confirmNavigation,
 } = useUnsavedChanges();
 const location = useLocation();
+useEffect(()=>{
+  const parts=location.pathname.split('/').filter(Boolean);
+  if(user?.id && parts.length===2 && parts[0]==='projects'){
+    try{localStorage.setItem('studio:last-project:'+user.id,parts[1])}catch{ /* storage unavailable */ }
+  }
+},[location.pathname,user?.id]);
 
 const currentUrl = useRef(
   `${location.pathname}${location.search}${location.hash}`
@@ -91,8 +98,9 @@ useEffect(() => {
 
         <nav className="flex-1 px-3 py-4 space-y-0.5 overflow-y-auto">
           {NAV.map(({ to, label, icon: Icon, end }) => (
+            <div key={to}>
+              {SECTIONS[to] && <h2 className="px-3 pt-3 pb-1 text-[11px] font-semibold tracking-wide text-slate-500">{SECTIONS[to]}</h2>}
             <NavLink
-              key={to}
               to={to}
               end={end}
               onClick={(event) => {
@@ -110,7 +118,7 @@ useEffect(() => {
             >
               <Icon size={16} />
               {label}
-            </NavLink>
+            </NavLink></div>
           ))}
         </nav>
         {user && <GenerationQueue key={user.id} uid={user.id}/> }

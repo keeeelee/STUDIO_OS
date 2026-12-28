@@ -85,9 +85,9 @@ export function ShotCharacter({ip,names,assets,selected,choose,children}: {
       </select>
       {person && <p className="text-sm text-slate-300">{appearance || '캐릭터 메뉴에서 외형을 입력하세요.'}</p>}
       {image ? <div className="flex items-center gap-3">
-        <ReferencePreview asset={image} small/>
+        <ReferencePreview asset={image} small/><span className="text-xs text-slate-400">캐릭터 대표 이미지</span>
         <button type="button" className="btn-primary" disabled={image.id === selected}
-          onClick={() => choose(image.id)}>{image.id === selected ? '기준 이미지 선택됨' : '참조 이미지로 사용'}</button>
+          onClick={() => choose(image.id)}>{image.id === selected ? '이번 요청에 사용 중' : '이 이미지로 변경'}</button>
       </div> : person?.reference_asset_id && <p className="text-xs text-amber-300">현재 프로젝트에서 사용할 수 없는 이미지예요.</p>}
     </div>}
     {children(appearance)}
