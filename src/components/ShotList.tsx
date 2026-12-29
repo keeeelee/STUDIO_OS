@@ -1,6 +1,7 @@
 import SceneImages from './SceneImages';
 import SceneVideos from './SceneVideos';
 import ShotImageReview from './ShotImageReview';
+import ShotVideoReview from './ShotVideoReview';
 import AIGenerationPage from '../pages/AIGenerationPage';
 import { useRef } from 'react';
 import SceneBoard from './SceneBoard';
@@ -162,6 +163,12 @@ export default function ShotList({scene, media, change, scriptId,ratio}: {
             adopt={asset=>{media.include(asset); patch({imageId:asset.id});}}
           />}
           <button type="button" disabled={!scriptId||!media.projectId||!has('image',shot.imageId)} className="btn-secondary disabled:opacity-40" onClick={()=>setTask({id:shot.id,mode:'video'})}>기준 이미지로 영상 생성</button>
+          {scriptId && media.projectId && <ShotVideoReview
+            projectId={media.projectId} scriptId={scriptId} sceneId={scene.id} shotId={shot.id}
+            number={i+1} currentId={shot.videoId} trim={trim}
+            currentPath={media.assets.find(a=>a.id===shot.videoId && a.media_type==='video')?.storage_path}
+            adopt={asset=>{media.include(asset); patch({videoId:asset.id,trim:shot.videoId===asset.id?shot.trim:undefined});}}
+          />}
           {!has('image',shot.imageId)&&<span className="text-slate-400">영상 제작 전 기준 이미지를 선택하세요.</span>}
         </div>
         <label className="block"><span className="label">연출 내용</span>
