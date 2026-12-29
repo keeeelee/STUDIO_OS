@@ -1,4 +1,5 @@
 import SceneImages from './SceneImages';
+import ShotImageReview from './ShotImageReview';
 import AIGenerationPage from '../pages/AIGenerationPage';
 import { useRef } from 'react';
 import SceneBoard from './SceneBoard';
@@ -149,6 +150,12 @@ export default function ShotList({scene, media, change, scriptId,ratio}: {
         </div>
         {open && <div className="pb-4 space-y-3 border-t border-line pt-3"><div className="flex flex-wrap gap-2 items-center">
           <button type="button" disabled={!scriptId||!media.projectId} className="btn-secondary" onClick={()=>setTask({id:shot.id,mode:'image'})}>이미지 생성</button>
+          {scriptId && media.projectId && <ShotImageReview
+            projectId={media.projectId} scriptId={scriptId} sceneId={scene.id} shotId={shot.id}
+            number={i+1} currentId={shot.imageId}
+            referencePath={media.assets.find(a=>a.id===shot.imageId && a.media_type==='image')?.storage_path}
+            adopt={asset=>{media.include(asset); patch({imageId:asset.id});}}
+          />}
           <button type="button" disabled={!scriptId||!media.projectId||!has('image',shot.imageId)} className="btn-secondary disabled:opacity-40" onClick={()=>setTask({id:shot.id,mode:'video'})}>기준 이미지로 영상 생성</button>
           {!has('image',shot.imageId)&&<span className="text-slate-400">영상 제작 전 기준 이미지를 선택하세요.</span>}
         </div>
