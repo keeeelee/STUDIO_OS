@@ -1,4 +1,5 @@
 import SceneImages from './SceneImages';
+import SceneVideos from './SceneVideos';
 import ShotImageReview from './ShotImageReview';
 import AIGenerationPage from '../pages/AIGenerationPage';
 import { useRef } from 'react';
@@ -105,6 +106,10 @@ export default function ShotList({scene, media, change, scriptId,ratio}: {
       {shots.length > 0 && scriptId && media.projectId && <SceneImages
         key={scriptId + scene.id} projectId={media.projectId} scriptId={scriptId}
         scene={scene} assets={media.assets} disabled={media.pending || !!media.error}
+      />}
+      {shots.length > 0 && scriptId && media.projectId && <SceneVideos
+        projectId={media.projectId} scriptId={scriptId} scene={scene} ratio={ratio}
+        assets={media.assets} disabled={media.pending || !!media.error}
       />}
       {shots.length > 0 && <SceneBoard ratio={ratio} change={change} shots={shots} assets={media.assets} sceneNumber={scene.scene_number}/>}
       <button type="button" className="btn-secondary flex items-center gap-1" onClick={addShot}><Plus size={14}/>쇼트 추가</button>
