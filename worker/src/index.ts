@@ -450,9 +450,31 @@ async function processNext(userId: string, watch: boolean, stopping: () => boole
       // 한글 프롬프트는 LM Studio로 영어 변환 → 변환 모델을 내려 VRAM 확보
       console.log('\n=== 프롬프트 준비 ===');
       const editing=claimed.settings?.image_engine==='qwen_edit_2511';
-      const editText=editing && /[가-힣]/.test(prompt)
-        ? await draftEnglish({mode:'edit',notes:prompt}) : prompt;
-      const resolvedPrompt = editing
+      const brief = claimed.settings?.scene_draft;
+      let imagePrompt = prompt;
+      if (brief) {
+        if (!brief.action || typeof brief.action !== 'string') throw Error('쇼트 연출 내용이 없습니다.');
+        try {
+          imagePrompt = await draftEnglish({
+            mode: editing ? 'edit' : 'image',
+            action: [brief.action, brief.appearance ? 'Main character appearance: ' + brief.appearance : ''].filter(Boolean).join('\n'),
+            framing: brief.framing, location: brief.location, time: brief.time,
+            notes: editing ? 'Compose a single opening still at the specified place and time. Show only the first pose. Preserve the subject identity.' : '',
+          });
+        } catch {
+          throw Error('쇼트 영문 초안 작성 실패 · LM Studio와 Qwen3-8B, 연출 내용을 확인하세요.');
+        }
+        // Retries after rendering errors reuse the English prompt.
+        const settings = { ...claimed.settings, source_prompt: prompt };
+        delete settings.scene_draft;
+        const saved = await supabase.from('ai_generation_runs')
+          .update({prompt:imagePrompt, settings}).eq('id',claimed.id).eq('user_id',userId)
+          .eq('status','processing').select('id').maybeSingle();
+        if (saved.error || !saved.data) throw Error('쇼트 영문 프롬프트 저장 실패');
+      }
+      const editText = !brief && editing && /[가-힣]/.test(prompt)
+        ? await draftEnglish({mode:'edit',notes:prompt}) : imagePrompt;
+      const resolvedPrompt = editing || brief
         ? {text:editText,translated:false as const,model:'',removedFillers:[] as string[]}
         : await resolvePromptForComfy(prompt);
 

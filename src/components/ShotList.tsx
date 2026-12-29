@@ -1,3 +1,4 @@
+import SceneImages from './SceneImages';
 import AIGenerationPage from '../pages/AIGenerationPage';
 import { useRef } from 'react';
 import SceneBoard from './SceneBoard';
@@ -100,6 +101,10 @@ export default function ShotList({scene, media, change, scriptId,ratio}: {
     <div className="flex flex-wrap gap-2 items-center justify-between">
       <h3 className="text-sm font-semibold">쇼트 리스트 · {shots.length}컷</h3>
       {shots.length>1&&<button type="button" className="text-xs text-slate-400 hover:text-accent" onClick={()=>setOpened(allOpen?[]:shots.map(s=>s.id))}>{allOpen?'모두 접기':'모두 펼치기'}</button>}
+      {shots.length > 0 && scriptId && media.projectId && <SceneImages
+        key={scriptId + scene.id} projectId={media.projectId} scriptId={scriptId}
+        scene={scene} assets={media.assets} disabled={media.pending || !!media.error}
+      />}
       {shots.length > 0 && <SceneBoard ratio={ratio} change={change} shots={shots} assets={media.assets} sceneNumber={scene.scene_number}/>}
       <button type="button" className="btn-secondary flex items-center gap-1" onClick={addShot}><Plus size={14}/>쇼트 추가</button>
     </div>
