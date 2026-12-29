@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {supabase} from '@/lib/supabase';
 import {ChevronDown,Layers} from 'lucide-react';
+import RuntimeStatus from './RuntimeStatus';
 
 type Row={id:string;status:string;created_at:string;ai_generations:{title:string;modality:string}|null};
 const label:Record<string,string>={queued:'대기',processing:'진행 중',failed:'실패',succeeded:'완료',cancelled:'취소'};
@@ -35,7 +36,9 @@ export default function GenerationQueue({uid}:{uid:string}){
   return ()=>{stopped=true;clearTimeout(timer);document.removeEventListener('visibilitychange',refresh)};
  },[uid,open]);
  const count=(status:string)=>rows?.filter(r=>r.status===status).length??0;
- return <section className="mx-3 mb-3 rounded-xl border border-line bg-ink-950 text-xs">
+ return <>
+ <RuntimeStatus uid={uid} waiting={!failed && count('queued')>0}/>
+ <section className="mx-3 mb-3 rounded-xl border border-line bg-ink-950 text-xs">
   <button type="button" className="p-3 text-left w-full" aria-expanded={open} onClick={()=>setOpen(!open)}>
    <span className="flex gap-2 items-center font-semibold"><Layers size={15} className="text-accent"/>생성 대기열<ChevronDown size={14} className={'ml-auto '+(open?'rotate-180':'')}/></span>
    <span role="status" className="block mt-2 text-slate-400">{failed?'조회 실패 · 재시도 중':!rows?'확인 중…':<>진행 중 <b className="text-accent">{count('processing')}</b>　대기 {count('queued')}</>}</span>
@@ -48,5 +51,5 @@ export default function GenerationQueue({uid}:{uid:string}){
     <span className={r.status==='failed'?'text-rose-300':r.status==='succeeded'?'text-accent':'text-slate-300'}>{label[r.status]}</span></div>
    </div>)}
   </div>}
- </section>;
+ </section></>;
 }

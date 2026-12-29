@@ -75,6 +75,17 @@ export async function draftEnglish(input: Record<string, unknown>) {
 export function startDraftServer(busy: () => boolean, userId: string) {
   let writing = false;
   const server = createServer(async (req, res) => {
+    if (req.url === '/health') {
+      const uid = req.headers['x-studio-user'];
+      if (req.method !== 'GET' || req.headers.host !== '127.0.0.1:48731' ||
+          req.headers.origin || typeof uid !== 'string') {
+        res.writeHead(403).end();
+        return;
+      }
+      res.writeHead(200, {'Content-Type':'application/json','Cache-Control':'no-store'});
+      res.end(JSON.stringify({service:'studio-worker', sameAccount:uid === userId}));
+      return;
+    }
     const origin = req.headers.origin || '';
     if (req.url !== '/draft' || !/^http:\/\/(localhost|127\.0\.0\.1):517[3-9]$/.test(origin)) {
       res.writeHead(403).end(); return;
