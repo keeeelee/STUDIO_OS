@@ -457,9 +457,8 @@ async function processNext(userId: string, watch: boolean, stopping: () => boole
         try {
           imagePrompt = await draftEnglish({
             mode: editing ? 'edit' : 'image',
-            action: [brief.action, brief.appearance ? 'Main character appearance: ' + brief.appearance : ''].filter(Boolean).join('\n'),
+            action: brief.action, appearance: brief.appearance, previousAction: brief.previousAction,
             framing: brief.framing, location: brief.location, time: brief.time,
-            notes: editing ? 'Compose a single opening still at the specified place and time. Show only the first pose. Preserve the subject identity.' : '',
           });
         } catch {
           throw Error('쇼트 영문 초안 작성 실패 · LM Studio와 Qwen3-8B, 연출 내용을 확인하세요.');

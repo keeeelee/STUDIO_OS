@@ -1,6 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import type { ScriptScene, ScriptShot } from '@/lib/types';
-import type { SceneKey } from '@/lib/sceneImages';
+import { readScene, type SceneKey } from '@/lib/sceneImages';
 
 export const model = 'kling-video/v2.5-turbo/standard/image-to-video';
 export type Budget = { used:number; cap:number; price:number };
@@ -47,8 +47,29 @@ export function fits(width:number,height:number,ratio:string){
   return width>0 && height>0 && Math.abs(width*h/(height*w)-1)<0.001;
 }
 
+// Scope the appearance lookup to a single open batch. Never guess a character.
+const batchAppearance=new WeakMap<Plan,Promise<string>>();
+function appearanceFor(p:Plan){
+  const names=p.scene.characters;
+  if(names?.length!==1 || !names[0].trim())return Promise.resolve('');
+  let appearance=batchAppearance.get(p);
+  if(!appearance){
+    appearance=readScene(p).then(({people})=>{
+      const matches=people.filter(person=>person.name.trim()===names[0].trim());
+      return matches.length===1 ? matches[0].visual_reference?.trim()??'' : '';
+    }).catch(()=>{batchAppearance.delete(p);return '';});
+    batchAppearance.set(p,appearance);
+  }
+  return appearance;
+}
+
 export async function draftVideo(p:Plan, item:Item, signal:AbortSignal) {
+  const shots=p.scene.shots??[];
+  const appearance=await appearanceFor(p);
+  const previousAction=(p.scene.characters?.length??0)>1 ? undefined
+    : shots[shots.findIndex(s=>s.id===item.shot.id)-1]?.description?.slice(-480);
   const body=JSON.stringify({userId:p.uid,mode:'video',action:item.shot.description,
+    appearance,previousAction,
     framing:item.shot.framing,camera:item.shot.camera,location:p.scene.location,time:p.scene.time});
   let res:Response;
   // A queue poll briefly marks the draft server busy. Only repeat a local 409, never a paid request.

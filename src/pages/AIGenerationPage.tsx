@@ -1158,6 +1158,8 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
             {appearance => editing ? null : <ShotDraft key={modality}
             context={{
               userId: user?.id, mode: modality, action: selectedShot.description ?? '', appearance,
+              previousAction: (scenes.find(s=>s.id===sceneId)?.characters?.length??0)>1
+                ? undefined : shots[shots.indexOf(selectedShot)-1]?.description?.slice(-480),
               framing: selectedShot.framing, camera: selectedShot.camera,
               location: scenes.find(s => s.id === sceneId)?.location,
               time: scenes.find(s => s.id === sceneId)?.time,

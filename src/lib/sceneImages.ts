@@ -60,6 +60,8 @@ export async function enqueueImage(key: SceneKey, scene: ScriptScene, ratio: str
   if (!action || !['1:1','16:9','9:16'].includes(ratio)) throw Error('연출 내용과 화면비를 확인하세요.');
   const draft = {
     action, framing: shot.framing, location: scene.location, time: scene.time,
+    previousAction: (scene.characters?.length??0)>1 ? undefined
+      : scene.shots?.[scene.shots.findIndex(s=>s.id===shot.id)-1]?.description?.slice(-480),
     appearance: person?.visual_reference?.trim() || '',
   };
   const prompt = [draft.location, draft.time, draft.framing, action, draft.appearance].filter(Boolean).join(' · ');

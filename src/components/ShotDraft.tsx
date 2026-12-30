@@ -16,9 +16,7 @@ export default function ShotDraft({ context, apply }: {
     try {
       const response = await fetch('http://127.0.0.1:48731/draft', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...context, notes, action: [
-          context.action, context.appearance ? 'Main character appearance, include in English: ' + context.appearance : ''
-        ].filter(Boolean).join('\n') }), signal: AbortSignal.timeout(105000),
+        body: JSON.stringify({ ...context, notes }), signal: AbortSignal.timeout(105000),
       });
       const data = await response.json();
       if (!response.ok || !data.text) setError(data.error || '초안 작성 실패');
