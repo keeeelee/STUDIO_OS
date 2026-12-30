@@ -1,3 +1,4 @@
+import { FramePool, TimelineFrame } from './TimelineFrame';
 import { memo, useCallback, useMemo, useEffect, useRef, useState } from 'react';
 import { Download, Film, Minus, Plus, ChevronLeft, ChevronRight, Clapperboard, Pause, Play, RotateCcw, X } from 'lucide-react';
 import type { ScriptShot, MediaAsset } from '@/lib/types';
@@ -47,6 +48,8 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close }: Pro
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const track = useRef<HTMLDivElement>(null);
+  const frames=useMemo(()=>new FramePool(video),[]);
+  useEffect(()=>()=>frames.clear(),[frames]);
   const [urls,setUrls]=useState<Record<string,string>>({});
   const [index,setIndex]=useState(0);
   const [playing,setPlaying]=useState(false);
@@ -334,7 +337,9 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close }: Pro
                 className="absolute inset-0 w-full h-full cursor-ew-resize disabled:cursor-not-allowed opacity-0 focus-visible:opacity-30 accent-teal-400 [&::-webkit-slider-thumb]:h-9 [&::-webkit-slider-thumb]:w-px [&::-webkit-slider-thumb]:appearance-none appearance-none"/>
             </div>
             <div className="flex overflow-hidden rounded-lg bg-ink-950">
-              {shots.map((s,i)=><Segment key={s.id} shot={s} image={source(s.imageId)} film={source(s.videoId)} current={i===index}
+              {shots.map((s,i)=><Segment key={s.id} shot={s} image={s.videoId?undefined:source(s.imageId)}
+                pool={frames} start={i===index?a:(cut(s)?.start??0)}
+                film={s.videoId && ids.get(s.videoId)==='video'?source(s.videoId):''} current={i===index}
                 length={lengths[i]} index={i} disabled={lock} select={jump}/>)}
             </div>
             <div aria-hidden="true" style={{left:position/span*100+'%'}} className="absolute top-5 bottom-0 -translate-x-1/2 pointer-events-none w-0.5 bg-white shadow">
@@ -347,22 +352,24 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close }: Pro
   </dialog>;
 }
 
-const Segment=memo(function Segment({shot,index,length,image,film,current,disabled,select}:{
+const Segment=memo(function Segment({shot,index,length,image,film,current,disabled,select,pool,start}:{
+  pool:FramePool;start:number;
   shot:ScriptShot;index:number;length:number;image?:string;film?:string;current:boolean;disabled:boolean;
   select:(i:number,run:boolean)=>void;
 }){
   const title='쇼트 '+pad(index+1)+' · '+seconds(length);
-  return <button type="button" aria-label={title} aria-current={current} title={title+' '+shot.description}
+  return <button type="button" aria-label={title} aria-current={current} title={title+(shot.videoId?' · 시작 '+seconds(start):'')+' '+shot.description}
     style={{flex:length+' 1 0%'}} disabled={disabled} onClick={()=>select(index,false)}
     className={'relative min-w-0 h-20 text-left overflow-hidden rounded-lg group focus-visible:outline-white -outline-offset-4 '+
       (current?'bg-teal-950':'bg-ink-800')}>
-    {image?<img src={image} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover object-center opacity-70"/>:
-      film?<video src={film} preload="metadata" muted playsInline className="absolute inset-0 w-full h-full object-cover opacity-70"/>:null}
+    {shot.videoId
+      ? <TimelineFrame key={shot.videoId} pool={pool} src={film} start={start}/>
+      : image?<img src={image} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-contain bg-black/40"/>:null}
     <span className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent"/>
     <span className={'absolute top-1.5 left-2 px-1.5 py-0.5 rounded font-semibold '+(current?'bg-accent text-ink-950':'bg-black/70 text-white')}>{pad(index+1)}</span>
     <span className="absolute bottom-1.5 left-2.5 right-2 flex gap-2 items-center whitespace-nowrap overflow-hidden">
       <strong>{seconds(length)}</strong>
-      <span className="text-slate-200">{film?'영상':image?'이미지':'미지정'}</span>
+      <span className="text-slate-200">{shot.videoId?'영상':image?'이미지':'미지정'}</span>
     </span>
     <span className={'absolute inset-0 rounded-lg ring-2 ring-inset '+(current?'ring-accent':'ring-ink-950 group-hover:ring-slate-500')}/>
   </button>;
