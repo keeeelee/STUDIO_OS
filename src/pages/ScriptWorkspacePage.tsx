@@ -85,10 +85,11 @@ export default function ScriptWorkspacePage() {
     const { setHasUnsavedChanges } = useUnsavedChanges();
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
-  const shotMedia = useShotMedia(projectId);
+  // The selected clips are read after the script state is initialized.
 
   const [project, setProject] = useState<Project | null>(null);
   const [script, setScript] = useState<Script | null>(null);
+  const shotMedia = useShotMedia(projectId,script?.content.scenes);
   const [versions, setVersions] = useState<ScriptVersion[]>([]);
   const [savedSnapshot, setSavedSnapshot] = useState('');
 const [characters, setCharacters] = useState<Character[]>([]);
@@ -694,7 +695,7 @@ setSavedSnapshot(
     const duplicatedScene: ScriptScene = {
       ...sourceScene,
       shots: sourceScene.shots?.map(shot => ({
-        ...shot, id: createId(), imageId: undefined, videoId: undefined,
+        ...shot, id: createId(), imageId: undefined, videoId: undefined, videoPair: undefined,
       })),
       id: createId(),
       scene_number: sourceIndex + 2,
@@ -1288,7 +1289,7 @@ onClick={() => {
                     </span>
                     <span className="min-w-0">
                       <span className="block text-sm font-semibold text-slate-200">
-                        Scene {scene.scene_number}<ShotProgress scene={scene} media={shotMedia}/>
+                        Scene {scene.scene_number}<ShotProgress scene={scene} ratio={project.aspect_ratio??'1:1'} media={shotMedia}/>
                       </span>
                       <span className="mt-0.5 block truncate text-xs text-slate-500">
                         {scene.location || '장소 미지정'} ·{' '}

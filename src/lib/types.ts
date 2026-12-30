@@ -104,6 +104,7 @@ export type ScriptBlock =
     };
 
 export interface ScriptShot {
+  videoPair?: {videoId:string; imageId:string|null};
   trim?: {start:number; end:number; videoId:string};
   id: string;
   description: string;

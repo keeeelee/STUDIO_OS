@@ -7,13 +7,13 @@ import { useRef } from 'react';
 import SceneBoard from './SceneBoard';
 import { useEffect, useState } from 'react';
 import { ChevronDown, ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
-import type { MediaAsset, ScriptScene, ScriptShot } from '@/lib/types';
+import type { ScriptScene, ScriptShot } from '@/lib/types';
+import { AlertTriangle } from 'lucide-react';
+import { trackSelection, useShotVideoChecks, type ShotAsset as Asset } from '@/lib/shotVideoChecks';
 import { supabase } from '@/lib/supabase';
 import { createMediaSignedUrl } from '@/lib/media';
 
-type Asset = Pick<MediaAsset, 'id'|'name'|'media_type'|'metadata'|'storage_path'|'created_at'>;
-
-export function useShotMedia(projectId?: string) {
+export function useShotMedia(projectId?: string, scenes:ScriptScene[]=[]) {
   const [pending,setPending]=useState(true);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [error, setError] = useState('');
@@ -23,7 +23,7 @@ export function useShotMedia(projectId?: string) {
     setError('');
     if (!projectId) return;
     supabase.from('media_assets')
-      .select('id,name,media_type,metadata,storage_path,created_at')
+      .select('id,name,media_type,metadata,storage_path,created_at,source_run_id,width,height')
       .eq('project_id',projectId).eq('asset_status','active')
       .eq('bucket_id','studio-assets').in('media_type',['image','video'])
       .order('created_at',{ascending:false})
@@ -34,7 +34,8 @@ export function useShotMedia(projectId?: string) {
       });
     return () => { current = false; };
   }, [projectId]);
-  return { pending, assets, error, projectId, include:(asset:Asset)=>setAssets(list=>[asset,...list.filter(a=>a.id!==asset.id)]) };
+  const check=useShotVideoChecks(assets,scenes);
+  return { pending, assets, error, projectId, check, include:(asset:Asset)=>setAssets(list=>[asset,...list.filter(a=>a.id!==asset.id)]) };
 }
 
 function Preview({asset}: {asset: Asset}) {
@@ -53,18 +54,28 @@ function Preview({asset}: {asset: Asset}) {
     : <video controls preload="metadata" src={url} className={style}/>;
 }
 
-export function ShotProgress({scene,media}:{scene:ScriptScene;media:ReturnType<typeof useShotMedia>}){
- const shots=scene.shots??[];
- if(!shots.length)return null;
- if(media.pending||media.error)return <span className="ml-3 text-xs text-slate-400">{media.error?'미디어 확인 불가':'미디어 확인 중'}</span>;
- const count=shots.filter(s=>s.videoId&&media.assets.some(a=>a.id===s.videoId&&a.media_type==='video')).length;
- const pct=Math.round(100*count/shots.length);
- return <span className="ml-3 inline-flex items-center gap-2 text-xs font-normal text-slate-300">
-    <span>영상 채택 {count}/{shots.length}</span>
-    <span className="hidden sm:inline-block w-16 h-1.5 rounded-full bg-ink-700 overflow-hidden">
-      <span className="block h-full bg-accent" style={{width:pct+'%'}}/>
-    </span><span className="text-accent">{pct}%</span>
- </span>;
+export function ShotProgress({scene,media,ratio}:{scene:ScriptScene;media:ReturnType<typeof useShotMedia>;ratio:string}){
+  const shots=scene.shots??[];
+  if(!shots.length)return null;
+  if(media.pending||media.error)return <span className="ml-3 text-xs text-slate-400">{media.error?'미디어 확인 불가':'미디어 확인 중'}</span>;
+  const checks=shots.map(s=>media.check(s,ratio)).filter(c=>!!c);
+  const warnings=checks.filter(c=>c?.state==='warning').length;
+  const unknown=checks.filter(c=>c?.state==='unknown').length;
+  const pending=checks.some(c=>c?.state==='pending');
+  const pct=Math.round(100*checks.length/shots.length);
+  return <span className="ml-3 inline-flex flex-wrap items-center gap-2 text-xs font-normal text-slate-300">
+    <span>영상 채택 {checks.length}/{shots.length}</span>
+    {warnings>0 && <span className="inline-flex items-center gap-1 rounded bg-amber-400/10 px-1.5 py-0.5 font-medium text-amber-300">
+      <AlertTriangle size={12} aria-hidden="true"/>확인 필요 {warnings}컷
+    </span>}
+    {unknown>0 && <span className="text-slate-400">미확인 {unknown}컷</span>}
+    {pending && <span className="text-slate-400">확인 중</span>}
+    {!warnings && !unknown && !pending && <>
+      <span className="hidden sm:inline-block w-16 h-1.5 rounded-full bg-ink-700 overflow-hidden">
+        <span className="block h-full bg-accent" style={{width:pct+'%'}}/>
+      </span><span className="text-accent">{pct}%</span>
+    </>}
+  </span>;
 }
 
 export default function ShotList({scene, media, change, scriptId,ratio}: {
@@ -126,15 +137,16 @@ export default function ShotList({scene, media, change, scriptId,ratio}: {
         projectId:media.projectId,scriptId,scene,shot:active,mode:task.mode,
         adopt:asset=>{
           media.include(asset);
-          change(shots.map(s=>s.id!==active.id?s:asset.media_type==='image'
+          change(shots.map(s=>s.id!==active.id?s:trackSelection(s,asset.media_type==='image'
             ? {...s,imageId:asset.id}
-            : {...s,videoId:asset.id,trim:s.videoId===asset.id?s.trim:undefined}));
+            : {...s,videoId:asset.id,trim:s.videoId===asset.id?s.trim:undefined})));
           close();
         }
       }}/></div>
     </dialog>}
     {shots.map((shot, i) => {
-      const patch = (fields: Partial<ScriptShot>) => change(shots.map(s => s.id === shot.id ? {...s,...fields} : s));
+      const patch = (fields: Partial<ScriptShot>) => change(shots.map(s => s.id === shot.id ? trackSelection(s,{...s,...fields}) : s));
+      const check=media.pending || media.error ? undefined : media.check(shot,ratio);
       const has = (type: string, id?: string) => media.assets.some(a=>a.id === id && a.media_type === type);
       const open=opened.includes(shot.id);
       const trim=shot.videoId&&shot.videoId===shot.trim?.videoId?shot.trim:undefined;
@@ -147,14 +159,26 @@ export default function ShotList({scene, media, change, scriptId,ratio}: {
             <strong className="text-accent shrink-0">{String(i+1).padStart(2,'0')}</strong>
             <span className="flex-1 min-w-0 truncate text-sm" title={shot.description}>{shot.description.trim()||'연출 내용 입력'}</span>
             <span className="shrink-0 text-slate-400">{media.pending||media.error?'—':has('image',shot.imageId)?'이미지 ✓':'이미지 미지정'}</span>
-            <span className={'shrink-0 '+(has('video',shot.videoId)?'text-accent':'text-slate-400')}>{media.pending||media.error?'—':has('video',shot.videoId)?'영상 ✓':'영상 미지정'}</span>
+            <span title={check?.details.join(' ')} className={'inline-flex items-center gap-1 shrink-0 '+(
+              check?.state==='warning'?'rounded bg-amber-400/10 px-1.5 py-0.5 text-amber-300':
+              check?.state==='ok'?'text-accent':'text-slate-400'
+            )}>
+              {check?.state==='warning' && <AlertTriangle size={12} aria-hidden="true"/>}
+              {media.pending||media.error?'—':check?.label??(shot.videoId?'영상 파일 확인':'영상 미지정')}
+            </span>
             <span className="shrink-0 tabular-nums text-right w-12" title={trim?'편집 구간':'예상 길이'}>{+seconds.toFixed(1)}초</span>
           </button>
           <button type="button" aria-label="위로" disabled={!i} className="disabled:opacity-25" onClick={()=>move(i,-1)}><ArrowUp size={16}/></button>
           <button type="button" aria-label="아래로" disabled={i===shots.length-1} className="disabled:opacity-25" onClick={()=>move(i,1)}><ArrowDown size={16}/></button>
           <button type="button" aria-label="쇼트 삭제" onClick={()=>{if(window.confirm('쇼트를 삭제할까요? 미디어 파일은 유지됩니다.')) change(shots.filter(s=>s.id!==shot.id));}}><Trash2 size={15}/></button>
         </div>
-        {open && <div className="pb-4 space-y-3 border-t border-line pt-3"><div className="flex flex-wrap gap-2 items-center">
+        {open && <div className="pb-4 space-y-3 border-t border-line pt-3">
+        {check && check.details.length>0 && <div role="status" className={'rounded-lg border px-3 py-2 leading-relaxed break-words '+(
+          check.state==='warning'?'border-amber-400/25 bg-amber-400/5 text-amber-200':'border-line text-slate-400'
+        )}>
+          {check.details.map(text=><p key={text}>{text}</p>)}
+        </div>}
+        <div className="flex flex-wrap gap-2 items-center">
           <button type="button" disabled={!scriptId||!media.projectId} className="btn-secondary" onClick={()=>setTask({id:shot.id,mode:'image'})}>이미지 생성</button>
           {scriptId && media.projectId && <ShotImageReview
             projectId={media.projectId} scriptId={scriptId} sceneId={scene.id} shotId={shot.id}
