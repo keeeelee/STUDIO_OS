@@ -123,7 +123,7 @@ export default function ShotList({scene, media, change, scriptId,ratio}: {
         projectId={media.projectId} scriptId={scriptId} scene={scene} ratio={ratio}
         assets={media.assets} disabled={media.pending || !!media.error}
       />}
-      {shots.length > 0 && <SceneBoard ratio={ratio} change={change} shots={shots} assets={media.assets} sceneNumber={scene.scene_number}/>}
+      {shots.length > 0 && <SceneBoard media={media} ratio={ratio} change={change} shots={shots} assets={media.assets} sceneNumber={scene.scene_number}/>}
       <button type="button" className="btn-secondary flex items-center gap-1" onClick={addShot}><Plus size={14}/>쇼트 추가</button>
     </div>
     {shots.length > 0 && media.error && <p className="text-rose-400">{media.error}</p>}

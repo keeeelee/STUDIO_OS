@@ -8,7 +8,7 @@ export type ShotAsset = Pick<MediaAsset,
 type Size = {width:number; height:number};
 type Reference = {run_id:string; media_asset_id:string};
 type State = 'ok'|'pending'|'unknown'|'warning';
-type Check = {state:State; label:string; details:string[]};
+type Check = {state:State; label:string; details:string[]; checking?:boolean};
 
 // Only record an observed pairing on a deliberate selection. Never modify a trim here.
 export function trackSelection(before:ScriptShot, next:ScriptShot):ScriptShot {
@@ -61,7 +61,7 @@ export function inspect(shot:ScriptShot, target:string, video:ShotAsset, source:
   }
   if(frame===null)notes.push('영상의 화면비를 읽지 못했어요.');
   const details=[...warnings,...notes];
-  if(warnings.length)return {state:'warning',label,details};
+  if(warnings.length)return {state:'warning',label,details,checking:source===undefined||frame===undefined};
   if(source===undefined || frame===undefined)return {state:'pending',label:'영상 확인 중',details};
   if(notes.length)return {state:'unknown',label:'영상 미확인',details};
   return {state:'ok',label:'영상 ✓',details};

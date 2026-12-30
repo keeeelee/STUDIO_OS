@@ -1,11 +1,12 @@
+import ExportCheck, { type ExportMedia } from './ExportCheck';
 import { FramePool, TimelineFrame } from './TimelineFrame';
 import { memo, useCallback, useMemo, useEffect, useRef, useState } from 'react';
-import { Download, Film, Minus, Plus, ChevronLeft, ChevronRight, Clapperboard, Pause, Play, RotateCcw, X } from 'lucide-react';
+import { Film, Minus, Plus, ChevronLeft, ChevronRight, Clapperboard, Pause, Play, RotateCcw, X } from 'lucide-react';
 import type { ScriptShot, MediaAsset } from '@/lib/types';
 import { createMediaSignedUrl } from '@/lib/media';
 
 type Asset = Pick<MediaAsset, 'id' | 'storage_path' | 'media_type'>;
-type Props = { ratio:string; change:(shots:ScriptShot[])=>void; shots: ScriptShot[]; assets: Asset[]; sceneNumber: number };
+type Props = { media:ExportMedia; ratio:string; change:(shots:ScriptShot[])=>void; shots: ScriptShot[]; assets: Asset[]; sceneNumber: number };
 const cut=(s:ScriptShot)=>s.trim && s.trim.videoId===s.videoId?s.trim:undefined;
 const lengthOf = (shot: ScriptShot) => cut(shot)?cut(shot)!.end-cut(shot)!.start: shot.seconds && shot.seconds > 0 ? shot.seconds : 5;
 const seconds = (n: number) => Number(n.toFixed(1)) + '초';
@@ -44,7 +45,7 @@ function moveVideo(v:HTMLVideoElement|null,t:number) {
   }
 }
 
-function Player({ ratio, change, shots, assets, sceneNumber, total, close }: Props & {total:number; close:()=>void}) {
+function Player({ ratio, change, shots, assets, sceneNumber, total, close, media }: Props & {total:number; close:()=>void}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const track = useRef<HTMLDivElement>(null);
@@ -239,13 +240,14 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close }: Pro
       <Clapperboard size={18} className="text-accent hidden sm:block"/>
       <h3 className="font-semibold text-sm">씬 {sceneNumber} · 스토리보드</h3>
       <span className="text-xs text-slate-400 hidden sm:inline">{ratio}　{shots.length}쇼트</span>
-      <button type="button" disabled={lock||missing.length>0||shots.length>30} onClick={exportMovie} className="btn-primary ml-auto">
-        <Download size={15}/>{exporting?'내보내는 중…':'MP4 내보내기'}
-      </button>
+      <ExportCheck shots={shots} ratio={ratio} sceneNumber={sceneNumber} total={total}
+        media={media} missing={missing} disabled={lock||shots.length>30} exporting={exporting}
+        pause={()=>{video.current?.pause();setPlaying(false);}} back={dismiss} exportMovie={exportMovie}/>
       <button type="button" className={icon} onClick={dismiss} disabled={exporting} aria-label="닫기"><X size={18}/></button>
     </header>
     <div className="p-3 sm:p-5 space-y-4 text-xs">
-      {missing.length>0 && <p className="text-amber-300">MP4 내보내기 전 쇼트 {missing.join(', ')}에 채택 영상을 지정하세요.</p>}
+      {media.error ? <p className="text-rose-300">{media.error}</p>
+        : !media.pending && missing.length>0 && <p className="text-amber-300">영상이 필요한 쇼트 {missing.join(', ')} · MP4 내보내기에서 확인할 수 있어요.</p>}
       {shots.length>30 && <p className="text-amber-300">MP4는 최대 30쇼트까지 내보낼 수 있습니다.</p>}
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0 flex flex-col">
