@@ -294,17 +294,91 @@ export async function registerGeneratedOutput({
   }
 }
 
+// One in-memory scope per signed-in user. Never persist signed URLs or tokens.
+type MediaLink = { url: string; renewAt: number };
+type SignBatch = { paths: string[]; result: Promise<Map<string, string>> };
+const links = new Map<string, MediaLink>();
+const signing = new Map<string, Promise<string>>();
+const groups = new Map<number, SignBatch>();
+let mediaUser: string | null = null;
+let mediaSession = 0;
+
+export function setMediaUrlUser(userId: string | null) {
+  if (userId === mediaUser) return;
+  mediaUser = userId;
+  mediaSession++;
+  links.clear();
+  signing.clear();
+  groups.clear();
+}
+
+// Collect requests made in the same turn, without delaying playback with a timer.
+function signTogether(path: string, ttl: number, session: number) {
+  let group = groups.get(ttl);
+  if (!group || group.paths.length >= 64) {
+    const paths: string[] = [];
+    const result = Promise.resolve().then(async () => {
+      if (session !== mediaSession) throw new Error('로그인 정보가 변경됐습니다.');
+      if (groups.get(ttl)?.paths === paths) groups.delete(ttl);
+      const storage = supabase.storage.from(STORAGE_BUCKET);
+      const urls = new Map<string, string>();
+      if (paths.length === 1) {
+        const { data, error } = await storage.createSignedUrl(paths[0], ttl);
+        if (error) throw new Error(`파일 URL 생성 실패: ${error.message}`);
+        if (data?.signedUrl) urls.set(paths[0], data.signedUrl);
+      } else {
+        const { data, error } = await storage.createSignedUrls(paths, ttl);
+        if (error) throw new Error(`파일 URL 생성 실패: ${error.message}`);
+        for (const row of data ?? []) {
+          if (!row.error && row.path && row.signedUrl) urls.set(row.path, row.signedUrl);
+        }
+      }
+      return urls;
+    });
+    group = { paths, result };
+    groups.set(ttl, group);
+  }
+  group.paths.push(path);
+  return group.result;
+}
+
 export async function createMediaSignedUrl(
   storagePath: string,
   expiresIn = 3600,
 ): Promise<string> {
-  const { data, error } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .createSignedUrl(storagePath, expiresIn);
-
-  if (error) {
-    throw new Error(`파일 URL 생성 실패: ${error.message}`);
+  if (!mediaUser) throw new Error('로그인이 필요합니다.');
+  if (!storagePath || !Number.isFinite(expiresIn) || expiresIn <= 0)
+    throw new Error('미디어 경로 또는 유효 시간이 올바르지 않습니다.');
+  const key = JSON.stringify([storagePath, expiresIn]);
+  const now = Date.now();
+  const hit = links.get(key);
+  if (hit) {
+    links.delete(key);
+    if (now < hit.renewAt) {
+      links.set(key, hit);
+      return hit.url;
+    }
   }
+  const existing = signing.get(key);
+  if (existing) return existing;
 
-  return data.signedUrl;
+  const session = mediaSession;
+  // Allow a short margin for clock skew and time spent starting a download.
+  const renewAt = now + expiresIn * 1000 - Math.min(30_000, expiresIn * 100);
+  const task = signTogether(storagePath, expiresIn, session).then(urls => {
+    if (session !== mediaSession) throw new Error('로그인 정보가 변경됐습니다.');
+    const url = urls.get(storagePath);
+    if (!url) throw new Error('파일 URL을 발급받지 못했습니다.');
+    if (Date.now() < renewAt) {
+      links.set(key, { url, renewAt });
+      if (links.size > 256) links.delete(links.keys().next().value!);
+    }
+    return url;
+  });
+  signing.set(key, task);
+  try {
+    return await task;
+  } finally {
+    if (signing.get(key) === task) signing.delete(key);
+  }
 }

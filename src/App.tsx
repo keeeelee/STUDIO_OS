@@ -38,7 +38,7 @@ function AppRoutes() {
 
   return (
     <Routes>
-      <Route element={<AppShell />}>
+      <Route element={<AppShell key={session.user.id} />}>
         <Route path="/" element={<DashboardPage />} />
         <Route path="/ips" element={<IpLibraryPage />} />
         <Route path="/characters" element={<CharactersPage />} />

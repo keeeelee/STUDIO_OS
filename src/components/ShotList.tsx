@@ -48,10 +48,16 @@ function Preview({asset}: {asset: Asset}) {
     return () => { current = false; };
   }, [asset.storage_path]);
   if (!url || url === 'error') return <small>{url ? '미리보기 불가' : '불러오는 중…'}</small>;
+  // A card can stay open past expiry. Only a different URL warrants a reload.
+  function recover() {
+    createMediaSignedUrl(asset.storage_path).catch(() => '').then(next => {
+      setUrl(current => current !== url ? current : next && next !== url ? next : 'error');
+    });
+  }
   const style = 'max-h-44 w-full rounded-lg bg-black/30 object-contain';
   return asset.media_type === 'image'
-    ? <img alt={asset.name} src={url} className={style}/>
-    : <video controls preload="metadata" src={url} className={style}/>;
+    ? <img alt={asset.name} src={url} className={style} onError={recover}/>
+    : <video controls preload="metadata" src={url} className={style} onError={recover}/>;
 }
 
 export function ShotProgress({scene,media,ratio}:{scene:ScriptScene;media:ReturnType<typeof useShotMedia>;ratio:string}){

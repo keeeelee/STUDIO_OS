@@ -114,6 +114,17 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close, media
       rail.scrollLeft=Math.max(0,x-rail.clientWidth*0.25);
   },[index,position,span]);
 
+  // If this player outlives its link, resume the current cut with a fresh one.
+  async function recover(id:string, element:HTMLVideoElement|HTMLImageElement) {
+    const prev=urls[id];
+    const path=assets.find(asset=>asset.id===id)?.storage_path;
+    if(!path){fail(id);return;}
+    setReady(false);
+    const next=await createMediaSignedUrl(path).catch(()=>'');
+    if(!element.isConnected || element.getAttribute('src')!==prev)return;
+    if(!next || next===prev){fail(id);return;}
+    setUrls(old=>old[id]===prev?{...old,[id]:next}:old);
+  }
   function fail(id:string) {
     setDraft(null);setReady(false);setMax(0);
     setUrls(prev=>({...prev,[id]:''}));
@@ -263,9 +274,9 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close, media
                 if(!Number.isFinite(v.duration)||v.duration<=0){fail(shot.videoId!);return;}
                 setMax(Math.floor(v.duration*10)/10);
                 if(a+elapsed>0)moveVideo(v,a+elapsed);
-              }} onLoadedData={()=>setReady(true)} onError={()=>fail(shot.videoId!)}/>
+              }} onLoadedData={()=>setReady(true)} onError={e=>void recover(shot.videoId!,e.currentTarget)}/>
               : url ? <img key={shot.id} src={url} className="absolute w-full h-full object-contain" alt={shot.description}
-                  onLoad={()=>setReady(true)} onError={()=>fail(shot.imageId!)}/>
+                  onLoad={()=>setReady(true)} onError={e=>void recover(shot.imageId!,e.currentTarget)}/>
               : !loading && <span className="text-slate-400">{shot.imageId || shot.videoId ? '미디어를 불러올 수 없습니다' : '미디어 미지정'}</span>}
             {loading && <span className="relative text-sm">불러오는 중…</span>}
             {shot.videoId && clip==='' && still && <span className="absolute bottom-2 bg-black/80 p-1">영상 재생 불가 · 기준 이미지로 대체</span>}

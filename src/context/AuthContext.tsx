@@ -7,6 +7,7 @@ import {
 } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
+import { setMediaUrlUser } from '@/lib/media';
 
 interface AuthContextValue {
   session: Session | null;
@@ -27,18 +28,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
+    let active = true;
+    let receivedEvent = false;
+    function applySession(next: Session | null) {
+      setMediaUrlUser(next?.user.id ?? null);
+      setSession(next);
       setLoading(false);
-    });
+    }
 
+    supabase.auth.getSession().then(({ data }) => {
+      if (active && !receivedEvent) applySession(data.session);
+    });
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
+      if (!active) return;
+      receivedEvent = true;
+      applySession(nextSession);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   async function signOut() {
