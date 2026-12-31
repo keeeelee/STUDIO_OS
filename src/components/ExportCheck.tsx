@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Clapperboard, Download, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Clapperboard, Download, X } from 'lucide-react';
 import type { ScriptShot } from '@/lib/types';
 import type { useShotVideoChecks } from '@/lib/shotVideoChecks';
 
@@ -11,10 +11,10 @@ export type ExportMedia = {
 type Props = {
   shots:ScriptShot[]; ratio:string; media:ExportMedia; missing:number[];
   sceneNumber:number; total:number; disabled:boolean; exporting:boolean;
-  pause:()=>void; back:()=>void; exportMovie:()=>Promise<void>;
+  pause:()=>void; back:()=>void; onLocate:(shotId:string)=>void; exportMovie:()=>Promise<void>;
 };
 type Issue = {
-  number:number; label:string; details:string[]; required:boolean; waiting:boolean;
+  shotId:string; number:number; label:string; details:string[]; required:boolean; waiting:boolean;
 };
 
 // Use the board's own missing-file list and the existing shot checks. No extra video reads.
@@ -25,7 +25,7 @@ export function exportReport({shots,ratio,media,missing}:Pick<Props,'shots'|'rat
   shots.forEach((shot,index)=>{
     const number=index+1;
     if(!shot.videoId || absent.has(number)){
-      issues.push({number,required:true,waiting:false,
+      issues.push({shotId:shot.id,number,required:true,waiting:false,
         label:shot.videoId?'채택 영상 파일 없음':'채택 영상 미지정',
         details:[shot.videoId?'프로젝트에서 선택한 파일을 찾을 수 없어요. 다른 영상을 선택해 주세요.':'쇼트 목록에서 영상을 선택해 주세요.']});
       return;
@@ -33,16 +33,16 @@ export function exportReport({shots,ratio,media,missing}:Pick<Props,'shots'|'rat
     const check=media.check(shot,ratio);
     if(check?.state==='ok')return;
     const waiting=check?.state==='pending' || !!check?.checking;
-    issues.push({number,required:false,waiting,
+    issues.push({shotId:shot.id,number,required:false,waiting,
       label:check?.label??'영상 미확인',
       details:check?.details.length ? check.details : waiting ? [] : ['기준 이미지와 화면비를 확인하지 못했어요.']});
   });
   return {issues,waiting:issues.some(row=>row.waiting),blocked:issues.some(row=>row.required)};
 }
 
-function Review({report,sceneNumber,shots,ratio,total,cancel,back,confirm,disabled}:{
+function Review({report,sceneNumber,shots,ratio,total,cancel,back,onLocate,confirm,disabled}:{
   report:ReturnType<typeof exportReport>; cancel:()=>void; confirm:()=>void;
-} & Pick<Props,'sceneNumber'|'shots'|'ratio'|'total'|'back'|'disabled'>) {
+} & Pick<Props,'sceneNumber'|'shots'|'ratio'|'total'|'back'|'onLocate'|'disabled'>) {
   const ref=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
     const el=ref.current!;
@@ -71,14 +71,19 @@ function Review({report,sceneNumber,shots,ratio,total,cancel,back,confirm,disabl
       </header>
       <div className="min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5">
         {issues.length>0 && <ul className="divide-y divide-line" aria-label="확인할 쇼트">
-          {issues.map(row=><li key={row.number} className="py-3.5">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <strong className="text-sm tabular-nums">쇼트 {String(row.number).padStart(2,'0')}</strong>
+          {issues.map(row=><li key={row.shotId} className="py-3">
+            <button type="button" onClick={()=>onLocate(row.shotId)}
+              aria-label={'쇼트 '+String(row.number).padStart(2,'0')+'로 이동'}
+              className="group flex w-full flex-wrap items-center gap-2 rounded-md py-1 text-left text-xs focus-visible:outline-accent">
+              <strong className="text-sm tabular-nums group-hover:text-accent">쇼트 {String(row.number).padStart(2,'0')}</strong>
               <span className={'inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium '+
                 (row.required?'bg-rose-400/10 text-rose-300':row.waiting?'bg-ink-800 text-slate-300':'bg-amber-400/10 text-amber-300')}>
                 {!row.waiting && <AlertTriangle size={12} aria-hidden="true"/>}{row.label}
               </span>
-            </div>
+              <span className="ml-auto inline-flex items-center gap-1 font-medium text-accent group-hover:underline">
+                이동 <ArrowRight size={14} aria-hidden="true"/>
+              </span>
+            </button>
             {row.details.map((text,i)=><p key={i} className="mt-1.5 break-words text-xs leading-relaxed text-slate-300">{text}</p>)}
           </li>)}
         </ul>}
@@ -123,6 +128,6 @@ export default function ExportCheck(props:Props){
       <Download size={15}/>{exporting?'내보내는 중…':'MP4 내보내기'}
     </button>
     {open && <Review report={report} sceneNumber={sceneNumber} shots={shots} ratio={ratio} total={total}
-      disabled={locked} cancel={()=>setOpen(false)} back={back} confirm={()=>void start()}/>}
+      disabled={locked} cancel={()=>setOpen(false)} back={back} onLocate={props.onLocate} confirm={()=>void start()}/>}
   </>;
 }

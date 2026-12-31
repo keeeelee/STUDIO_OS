@@ -6,7 +6,7 @@ import type { ScriptShot, MediaAsset } from '@/lib/types';
 import { createMediaSignedUrl } from '@/lib/media';
 
 type Asset = Pick<MediaAsset, 'id' | 'storage_path' | 'media_type'>;
-type Props = { media:ExportMedia; ratio:string; change:(shots:ScriptShot[])=>void; shots: ScriptShot[]; assets: Asset[]; sceneNumber: number };
+type Props = { media:ExportMedia; onLocate:(shotId:string)=>void; ratio:string; change:(shots:ScriptShot[])=>void; shots: ScriptShot[]; assets: Asset[]; sceneNumber: number };
 const cut=(s:ScriptShot)=>s.trim && s.trim.videoId===s.videoId?s.trim:undefined;
 const lengthOf = (shot: ScriptShot) => cut(shot)?cut(shot)!.end-cut(shot)!.start: shot.seconds && shot.seconds > 0 ? shot.seconds : 5;
 const seconds = (n: number) => Number(n.toFixed(1)) + '초';
@@ -45,7 +45,7 @@ function moveVideo(v:HTMLVideoElement|null,t:number) {
   }
 }
 
-function Player({ ratio, change, shots, assets, sceneNumber, total, close, media }: Props & {total:number; close:()=>void}) {
+function Player({ ratio, change, shots, assets, sceneNumber, total, close, media, onLocate }: Props & {total:number; close:()=>void}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const track = useRef<HTMLDivElement>(null);
@@ -242,6 +242,11 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close, media
       <span className="text-xs text-slate-400 hidden sm:inline">{ratio}　{shots.length}쇼트</span>
       <ExportCheck shots={shots} ratio={ratio} sceneNumber={sceneNumber} total={total}
         media={media} missing={missing} disabled={lock||shots.length>30} exporting={exporting}
+        onLocate={id=>{
+          if(lock || !shots.some(s=>s.id===id))return;
+          dismiss();
+          onLocate(id);
+        }}
         pause={()=>{video.current?.pause();setPlaying(false);}} back={dismiss} exportMovie={exportMovie}/>
       <button type="button" className={icon} onClick={dismiss} disabled={exporting} aria-label="닫기"><X size={18}/></button>
     </header>

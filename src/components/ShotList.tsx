@@ -87,6 +87,28 @@ export default function ShotList({scene, media, change, scriptId,ratio}: {
 }) {
   const shots = scene.shots ?? [];
   const [opened,setOpened]=useState<string[]>([]);
+  // This list belongs to the expanded scene that opened the storyboard.
+  const [reveal,setReveal]=useState<{id:string}|null>(null);
+  const target=useRef<HTMLButtonElement>(null);
+  function locateShot(id:string){
+    setOpened(prev=>prev.includes(id)?prev:[...prev,id]);
+    setReveal({id});
+  }
+  useEffect(()=>{
+    if(!reveal)return;
+    // Wait for both modal dialogs to unmount and the page scroll lock to clear.
+    const frame=requestAnimationFrame(()=>{
+      const button=target.current;
+      if(!button)return;
+      button.focus({preventScroll:true});
+      button.scrollIntoView({
+        behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',
+        block:'start',inline:'nearest',
+      });
+    });
+    const timer=window.setTimeout(()=>setReveal(null),2200);
+    return ()=>{cancelAnimationFrame(frame);window.clearTimeout(timer);};
+  },[reveal]);
   const allOpen=shots.every(s=>opened.includes(s.id));
   function addShot(){
     const id=crypto.randomUUID();
@@ -123,7 +145,7 @@ export default function ShotList({scene, media, change, scriptId,ratio}: {
         projectId={media.projectId} scriptId={scriptId} scene={scene} ratio={ratio}
         assets={media.assets} disabled={media.pending || !!media.error}
       />}
-      {shots.length > 0 && <SceneBoard media={media} ratio={ratio} change={change} shots={shots} assets={media.assets} sceneNumber={scene.scene_number}/>}
+      {shots.length > 0 && <SceneBoard onLocate={locateShot} media={media} ratio={ratio} change={change} shots={shots} assets={media.assets} sceneNumber={scene.scene_number}/>}
       <button type="button" className="btn-secondary flex items-center gap-1" onClick={addShot}><Plus size={14}/>쇼트 추가</button>
     </div>
     {shots.length > 0 && media.error && <p className="text-rose-400">{media.error}</p>}
@@ -151,9 +173,11 @@ export default function ShotList({scene, media, change, scriptId,ratio}: {
       const open=opened.includes(shot.id);
       const trim=shot.videoId&&shot.videoId===shot.trim?.videoId?shot.trim:undefined;
       const seconds=trim?trim.end-trim.start:shot.seconds||5;
-      return <div key={shot.id} className="rounded-xl border border-line bg-ink-950 px-3 text-xs">
+      const highlighted=reveal?.id===shot.id;
+      return <div key={shot.id} className={'rounded-xl border px-3 text-xs motion-safe:transition-colors motion-safe:duration-300 '+
+        (highlighted?'border-accent bg-accent/5 ring-1 ring-inset ring-accent/50':'border-line bg-ink-950')}>
         <div className="flex items-center gap-2">
-          <button type="button" aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-2 py-3 text-left hover:text-accent"
+          <button ref={highlighted?target:undefined} type="button" aria-expanded={open} className="scroll-mt-6 flex min-w-0 flex-1 items-center gap-2 py-3 text-left hover:text-accent"
             onClick={()=>setOpened(old=>old.includes(shot.id)?old.filter(id=>id!==shot.id):[...old,shot.id])}>
             <ChevronDown size={15} className={'shrink-0 '+(open?'rotate-180':'')}/>
             <strong className="text-accent shrink-0">{String(i+1).padStart(2,'0')}</strong>
