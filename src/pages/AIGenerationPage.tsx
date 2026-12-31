@@ -1,7 +1,7 @@
 import VideoBudget, {checkBudget} from '@/components/VideoBudget';
 import ReferencePreview from '@/components/ReferencePreview';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Image,
@@ -155,6 +155,111 @@ type ShotContext={
   shot:import('@/lib/types').ScriptShot;mode:'image'|'video';
   adopt:(asset:MediaAsset)=>void;
 };
+type HistoryScope = {
+  userId: string;
+  projectId?: string;
+  sceneId?: string;
+  mode?: ShotContext['mode'];
+};
+
+// Match the existing 50-request window, including the narrower shot dialog.
+function historyQuery<T extends string>(scope: HistoryScope, fields: T, ids?: string[]) {
+  const query = supabase.from('ai_generations').select(fields)
+    .eq('user_id', scope.userId)
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (scope.mode) query.eq('project_id', scope.projectId).eq('scene_id', scope.sceneId).eq('modality', scope.mode);
+  if (ids) query.in('id', ids);
+  return query;
+}
+
+async function requestDetails(scope: HistoryScope, signal: AbortSignal, ids?: string[]) {
+  const { data, error } = await historyQuery(scope, `
+        id,
+        title,
+        modality,
+        project_id,
+        script_id,
+        scene_id,
+        created_at,
+        ai_generation_runs (
+          id,
+          generation_id,
+          run_number,
+          status,
+          requested_output_count,
+          prompt,
+          provider,
+          model,
+          error_message,
+          settings,
+          started_at,
+          completed_at,
+          created_at,
+          ai_generation_outputs (
+            id,
+            output_index,
+            output_type,
+            status,
+            is_selected,
+            file_name,
+            mime_type,
+            file_size,
+            width,
+            height,
+            duration_seconds,
+            bucket_id,
+            storage_path,
+            media_asset_id,
+            error_message
+          )
+        )
+      `, ids).abortSignal(signal);
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(item => ({
+    ...item,
+    modality: item.modality as Modality,
+    runs: [...(item.ai_generation_runs ?? [])]
+      .map(run => ({ ...run, outputs: run.ai_generation_outputs ?? [] }))
+      .sort((a, b) => b.run_number - a.run_number),
+  })) as GenerationRequest[];
+}
+
+type RunSummary = { id: string; status: string; ai_generation_outputs: { count: number }[] };
+type Summary = { id: string; ai_generation_runs: RunSummary[] };
+
+function hasChanged(previous: GenerationRequest | undefined, row: Summary) {
+  if (!previous || previous.runs.length !== row.ai_generation_runs.length) return true;
+  return row.ai_generation_runs.some(run => {
+    const old = previous.runs.find(item => item.id === run.id);
+    return !old || old.status !== run.status ||
+      old.outputs.length !== (run.ai_generation_outputs[0]?.count ?? 0);
+  });
+}
+
+// Check active requests on the timer. On tab return, also discover new requests and retries.
+async function updateHistory(scope: HistoryScope, rows: GenerationRequest[], signal: AbortSignal, ids?: string[]) {
+  const { data, error } = await historyQuery(scope,
+    'id,ai_generation_runs(id,status,ai_generation_outputs(count))', ids).abortSignal(signal);
+  if (error) throw new Error(error.message);
+  if (signal.aborted || !data) return rows;
+
+  const summary = data as unknown as Summary[];
+  const byId = new Map(rows.map(item => [item.id, item]));
+  const changed = summary.filter(row => hasChanged(byId.get(row.id), row)).map(row => row.id);
+  const found = new Set(summary.map(row => row.id));
+  const order = ids
+    ? rows.map(row => row.id).filter(id => !ids.includes(id) || found.has(id))
+    : summary.map(row => row.id);
+  if (!changed.length && order.length === rows.length && order.every((id, i) => rows[i].id === id)) return rows;
+  if (changed.length) {
+    const details = await requestDetails(scope, signal, changed);
+    for (const id of changed) byId.delete(id);
+    for (const item of details) byId.set(item.id, item);
+  }
+  return order.flatMap(id => byId.get(id) ?? []);
+}
+
 export default function AIGenerationPage({context:ctx}:{context?:ShotContext}) {
     const [searchParams, setSearchParams] = useSearchParams();
   const targetRunId = ctx?null:searchParams.get('runId');
@@ -182,7 +287,13 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
     const [retryingRequestId, setRetryingRequestId] = useState<string | null>(null);
     const [cancellingRunId, setCancellingRunId] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState('');
-  const [requests, setRequests] = useState<GenerationRequest[]>([]);
+  const [historyRows, setRequests] = useState<GenerationRequest[]>([]);
+  const requests = useMemo(() => {
+    if (!ctx) return historyRows;
+    return historyRows.filter(r => r.project_id === ctx.projectId && r.script_id === ctx.scriptId &&
+      r.scene_id === ctx.scene.id && r.modality === ctx.mode &&
+      r.runs.some(run => run.settings?.shot_id === ctx.shot.id));
+  }, [historyRows, ctx?.projectId, ctx?.scriptId, ctx?.scene.id, ctx?.mode, ctx?.shot.id]);
   const [loadingRequests, setLoadingRequests] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
@@ -467,9 +578,49 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
   }, [projectId, user?.id]);
 
 
-    useEffect(() => {
-    loadRequests();
-  }, [user?.id]);
+  const historyScope = useMemo<HistoryScope>(() => ({
+    userId: user?.id ?? '', projectId: ctx?.projectId, sceneId: ctx?.scene.id, mode: ctx?.mode,
+  }), [user?.id, ctx?.projectId, ctx?.scene.id, ctx?.mode]);
+  const historyRead = useRef<AbortController | null>(null);
+  const loadRequests = useCallback(async () => {
+    if (!historyScope.userId) {
+      setRequests([]);
+      setLoadingRequests(false);
+      return;
+    }
+    historyRead.current?.abort();
+    const read = new AbortController();
+    historyRead.current = read;
+    setLoadingRequests(true);
+    try {
+      const rows = await requestDetails(historyScope, AbortSignal.any([read.signal, AbortSignal.timeout(20000)]));
+      if (!read.signal.aborted) setRequests(rows);
+    } catch (err) {
+      if (!read.signal.aborted) setError(err instanceof Error ? err.message : '생성 요청 목록 조회에 실패했습니다.');
+    } finally {
+      if (historyRead.current === read) {
+        historyRead.current = null;
+        setLoadingRequests(false);
+      }
+    }
+  }, [historyScope]);
+
+  useEffect(() => {
+    let disposed = false;
+    const start = () => {
+      if (disposed || document.hidden) return;
+      document.removeEventListener('visibilitychange', start);
+      void loadRequests();
+    };
+    if (document.hidden) document.addEventListener('visibilitychange', start);
+    else queueMicrotask(start);
+    return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', start);
+      historyRead.current?.abort();
+      historyRead.current = null;
+    };
+  }, [loadRequests]);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [showHistory, setShowHistory] = useState(false);
   const closeDetails = () => {
@@ -541,87 +692,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
       : null
     : null;
 
-    async function loadRequests() {
-    if (!user) {
-      setRequests([]);
-      setLoadingRequests(false);
-      return;
-    }
-
-    setLoadingRequests(true);
-
-    
-    const historyQuery = supabase
-      .from('ai_generations')
-      .select(`
-        id,
-        title,
-        modality,
-        project_id,
-        script_id,
-        scene_id,
-        created_at,
-        ai_generation_runs (
-          id,
-          generation_id,
-          run_number,
-          status,
-          requested_output_count,
-          prompt,
-          provider,
-          model,
-          error_message,
-          settings,
-          started_at,
-          completed_at,
-          created_at,
-          ai_generation_outputs (
-            id,
-            output_index,
-            output_type,
-            status,
-            is_selected,
-            file_name,
-            mime_type,
-            file_size,
-            width,
-            height,
-            duration_seconds,
-            bucket_id,
-            storage_path,
-            media_asset_id,
-            error_message
-          )
-        )
-      `)
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
-      .limit(50);
-    if(ctx) historyQuery.eq('project_id',ctx.projectId).eq('scene_id',ctx.scene.id).eq('modality',ctx.mode);
-    const {data,error:fetchError}=await historyQuery;
-
-
-    if (fetchError) {
-      setError(fetchError.message);
-    } else {
-      
-    const rows = (data ?? []).map((item) => ({
-      ...item,
-      modality: item.modality as Modality,
-      runs: [...(item.ai_generation_runs ?? [])]
-        .map((run) => ({
-          ...run,
-          outputs: run.ai_generation_outputs ?? [],
-        }))
-        .sort((a, b) => b.run_number - a.run_number),
-    }));
-
-
-      setRequests((rows as GenerationRequest[]).filter(r=>!ctx || (r.project_id===ctx.projectId && r.script_id===ctx.scriptId && r.scene_id===ctx.scene.id && r.modality===ctx.mode && r.runs.some(run=>run.settings?.shot_id===ctx.shot.id))));
-    }
-
-    setLoadingRequests(false);
-  }
+  // Creation and retry still use a full refresh after the write.
   async function handleSaveRequest() {
     if(editing && !chosen)return;
     if(ctx && script?.id!==ctx.scriptId)return;
@@ -891,13 +962,56 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
       setCancellingRunId(null);
     }
   }
-  const watchingRuns = requests.some(r =>
-    r.runs.some(run => ['processing', 'queued'].includes(run.status)));
+  const busy = !!(loadingRequests || saving || retryingRequestId || registeringRunId || cancellingRunId);
   useEffect(() => {
-    if (!watchingRuns || loadingRequests || saving || retryingRequestId || registeringRunId) return;
-    const timer = window.setTimeout(() => { void loadRequests(); }, 8000);
-    return () => window.clearTimeout(timer);
-  }, [watchingRuns, loadingRequests, saving, retryingRequestId, registeringRunId, requests]);
+    if (!historyScope.userId || busy) return;
+    const ids = requests.filter(r => r.runs.some(run =>
+      run.status === 'processing' || run.status === 'queued')).map(r => r.id);
+    let timer = 0;
+    let stopped = false;
+    let pending: AbortController | undefined;
+    function schedule() {
+      if (!stopped && !document.hidden && ids.length) timer = window.setTimeout(() => void check(false), 8000);
+    }
+    async function check(resume: boolean) {
+      if (stopped || document.hidden || pending || historyRead.current) return;
+      const read = new AbortController();
+      pending = read;
+      historyRead.current = read;
+      try {
+        const signal = AbortSignal.any([read.signal, AbortSignal.timeout(15000)]);
+        const next = await updateHistory(historyScope, historyRows, signal, resume ? undefined : ids);
+        if (!read.signal.aborted && !document.hidden && next !== historyRows)
+          setRequests(current => current === historyRows ? next : current);
+      } catch (err) {
+        // Keep the last good results on a transient failure and retry on the next tick.
+        if (!read.signal.aborted) console.warn('생성 상태 확인 실패', err);
+      } finally {
+        if (historyRead.current === read) historyRead.current = null;
+        if (pending === read) {
+          pending = undefined;
+          schedule();
+        }
+      }
+    }
+    function stopReading() {
+      window.clearTimeout(timer);
+      pending?.abort();
+      if (pending && historyRead.current === pending) historyRead.current = null;
+      pending = undefined;
+    }
+    function onVisibility() {
+      stopReading();
+      if (!document.hidden) void check(true);
+    }
+    schedule();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stopped = true;
+      stopReading();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [historyScope, busy, historyRows, requests]);
 
   const canPrepare =
     (!ctx || script?.id===ctx.scriptId) && Boolean(projectId) &&
