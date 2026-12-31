@@ -10,30 +10,60 @@ export default function GenerationQueue({uid}:{uid:string}){
  const [failed,setFailed]=useState(false);
  const [open,setOpen]=useState(false);
  useEffect(()=>{
-  let stopped=false,busy=false,timer=0;
+  let timer=0;
+  let pending:AbortController|undefined;
+  let stopped=false;
+  function cancelRead(){
+   window.clearTimeout(timer);
+   pending?.abort();
+   pending=undefined;
+  }
+  // A confirmed change supersedes any snapshot taken before the write.
+  function refreshSoon(){
+   cancelRead();
+   if(!stopped&&!document.hidden)timer=window.setTimeout(refresh,0);
+  }
   async function refresh(){
-   clearTimeout(timer);
-   if(stopped||document.hidden||busy)return;
-   busy=true;
+   if(stopped||document.hidden||pending)return;
+   const read=new AbortController();
+   pending=read;
    let delay=20000;
    try{
-    const query=()=>supabase.from('ai_generation_runs').select('id,status,created_at,ai_generations(title,modality)').eq('user_id',uid);
-    const active=await query().in('status',['processing','queued']).order('created_at').abortSignal(AbortSignal.timeout(12000));
-    if(active.error)throw active.error;
-    const list=(active.data??[]) as unknown as Row[];
-    if(list.length||open)delay=6000;
-    if(open){
-     const recent=await query().in('status',['failed','succeeded','cancelled']).order('created_at',{ascending:false}).limit(5).abortSignal(AbortSignal.timeout(12000));
-     if(recent.error)throw recent.error;
-     list.push(...(recent.data??[]) as unknown as Row[]);
+    const signal=AbortSignal.any([read.signal,AbortSignal.timeout(12000)]);
+    const query=()=>supabase.from('ai_generation_runs')
+     .select('id,status,created_at,ai_generations(title,modality)').eq('user_id',uid);
+    const [active,recent]=await Promise.all([
+     query().in('status',['processing','queued']).order('created_at').abortSignal(signal),
+     open ? query().in('status',['failed','succeeded','cancelled'])
+      .order('created_at',{ascending:false}).limit(5).abortSignal(signal) : null,
+    ]);
+    if(read.signal.aborted)return;
+    if(active.error||recent?.error)throw active.error||recent?.error;
+    const finished=(recent?.data??[]) as unknown as Row[];
+    // A job can finish between the two reads. Show its final state only once.
+    const done=new Set(finished.map(row=>row.id));
+    const live=((active.data??[]) as unknown as Row[]).filter(row=>!done.has(row.id));
+    if(live.length)delay=6000;
+    setRows([...live,...finished]);
+    setFailed(false);
+   }catch{
+    if(!read.signal.aborted)setFailed(true);
+   }finally{
+    if(pending===read){
+     pending=undefined;
+     if(!stopped&&!document.hidden)timer=window.setTimeout(refresh,delay);
     }
-    if(!stopped){setRows(list);setFailed(false)}
-   }catch{if(!stopped)setFailed(true)}
-   finally{busy=false;if(!stopped&&!document.hidden)timer=window.setTimeout(refresh,delay)}
+   }
   }
-  void refresh();
-  document.addEventListener('visibilitychange',refresh);
-  return ()=>{stopped=true;clearTimeout(timer);document.removeEventListener('visibilitychange',refresh)};
+  window.addEventListener('studio-queue-changed',refreshSoon);
+  document.addEventListener('visibilitychange',refreshSoon);
+  refreshSoon();
+  return ()=>{
+   stopped=true;
+   window.removeEventListener('studio-queue-changed',refreshSoon);
+   document.removeEventListener('visibilitychange',refreshSoon);
+   cancelRead();
+  };
  },[uid,open]);
  const count=(status:string)=>rows?.filter(r=>r.status===status).length??0;
  return <>

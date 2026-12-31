@@ -148,6 +148,7 @@ async function queueReadyRun(id: string, modality: Modality, settings: Record<st
     throw Error('월 예산 초과로 대기열 등록을 차단했습니다.');
   }
   if (error || !data) throw new Error('대기열 등록을 확인하지 못했습니다. 목록을 새로고침해 상태를 확인하세요.');
+  window.dispatchEvent(new Event('studio-queue-changed'));
 }
 
 type ShotContext={
@@ -950,6 +951,7 @@ const [loadingReferenceAssets, setLoadingReferenceAssets] = useState(false);
         throw new Error('실행 상태가 변경됐습니다. 목록을 새로고침해 주세요.');
       }
 
+      window.dispatchEvent(new Event('studio-queue-changed'));
       setSavedMessage(`Run #${run.run_number} 실행이 취소됐습니다.`);
       await loadRequests();
     } catch (cancelError) {

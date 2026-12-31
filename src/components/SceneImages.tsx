@@ -99,6 +99,7 @@ function BatchDialog({uid, projectId, scriptId, scene:initialScene, assets, clos
       running.current = false;
       setBusy(false);
       setDone(true);
+      if (sent > 0) window.dispatchEvent(new Event('studio-queue-changed'));
     }
   }
 

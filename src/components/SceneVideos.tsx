@@ -112,7 +112,11 @@ function VideoDialog(props:Props & {uid:string;close:()=>void}){
     }catch(e){
       setError(message(e));
       setFinished(true);
-    }finally{lock.current=false;setBusy('');}
+    }finally{
+      lock.current=false;
+      setBusy('');
+      if(count>0)window.dispatchEvent(new Event('studio-queue-changed'));
+    }
   }
 
   return <dialog ref={dialog} aria-label="씬 영상 일괄 생성" onCancel={e=>{
