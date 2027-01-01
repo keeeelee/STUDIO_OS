@@ -84,7 +84,8 @@ export function ShotProgress({scene,media,ratio}:{scene:ScriptScene;media:Return
   </span>;
 }
 
-export default function ShotList({scene, media, change, scriptId,ratio}: {
+export default function ShotList({scene, media, change, scriptId,ratio,jump}: {
+  jump?: {shotId:string; done:()=>void};
   ratio:string;
   scriptId?:string;
   scene: ScriptScene;
@@ -115,6 +116,11 @@ export default function ShotList({scene, media, change, scriptId,ratio}: {
     const timer=window.setTimeout(()=>setReveal(null),2200);
     return ()=>{cancelAnimationFrame(frame);window.clearTimeout(timer);};
   },[reveal]);
+  useEffect(()=>{
+    if(!jump)return;
+    locateShot(jump.shotId);
+    jump.done();
+  },[jump]);
   const allOpen=shots.every(s=>opened.includes(s.id));
   function addShot(){
     const id=crypto.randomUUID();

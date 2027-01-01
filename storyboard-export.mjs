@@ -1,3 +1,6 @@
+import {createReadStream} from 'node:fs'
+import {stat,rename} from 'node:fs/promises'
+import {pipeline} from 'node:stream/promises'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises'
@@ -5,11 +8,64 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 const run=promisify(execFile)
 let busy=false
+// Only encoded parts survive between requests. Paths are generated locally.
+const projects=new Map()
+async function discard(job){
+ if(!job)return
+ clearTimeout(job.timer)
+ if(projects.get(job.id)===job)projects.delete(job.id)
+ await rm(job.dir,{recursive:true,force:true,maxRetries:3}).catch(console.warn)
+}
+async function prepare(form,ratio){
+ const id=form.get('job'),part=form.get('part')
+ if(!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(String(id))||
+    !['16:9','9:16','1:1'].includes(ratio))throw Error('invalid project export')
+ let job=projects.get(id)
+ if(form.get('cancel')==='1'){await discard(job);return null}
+ if(!['0','1'].includes(form.get('last')))throw Error('missing last flag')
+ if(!job){
+  if(part!=='0'||projects.size>=4)throw Error('unknown or expired project')
+  job={id,ratio,frames:[],dir:await mkdtemp(join(tmpdir(),'studio-project-'))}
+  projects.set(id,job)
+ }
+ if(job.ratio!==ratio||part!==String(job.frames.length))throw Error('unexpected project part')
+ clearTimeout(job.timer)
+ return job
+}
+async function sendPart(job,dir,frames,last,res){
+ const part=job.frames.length
+ const file='part'+part+'.mp4'
+ await rename(join(dir,'scene.mp4'),join(job.dir,file))
+ job.frames.push(frames)
+ if(!last){
+  job.timer=setTimeout(()=>void discard(job),300000)
+  job.timer.unref()
+  res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({next:part+1}))
+  return
+ }
+ let output=file
+ if(part>0){
+  const opts={cwd:job.dir,timeout:300000,windowsHide:true}
+  // Frame-based durations avoid accumulating MP4 millisecond rounding at the joins.
+  const list=job.frames.map((n,i)=>'file part'+i+'.mp4\nduration '+(n/24).toFixed(6)+'\n').join('')
+  await writeFile(join(job.dir,'list.txt'),list)
+  output='project.mp4'
+  await run('ffmpeg',['-nostdin','-loglevel','error','-protocol_whitelist','file','-f','concat','-safe','1','-i','list.txt',
+   '-map','0:v:0','-an','-c:v','copy','-movflags','+faststart',output],opts)
+  const check=await run('ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=nb_frames','-of','csv=p=0',output],opts)
+  if(Number(check.stdout)!==job.frames.reduce((a,b)=>a+b,0))throw Error('project frame count')
+ }
+ projects.delete(job.id)
+ const path=join(job.dir,output)
+ res.writeHead(200,{'Content-Type':'video/mp4','Content-Length':(await stat(path)).size,'Cache-Control':'no-store'})
+ await pipeline(createReadStream(path),res)
+}
 export default {
  name:'storyboard-local-export',
  configureServer(server){
   server.middlewares.use(async(req,res,next)=>{
-   if(req.url!=='/studio-export') return next()
+   const project=req.url==='/studio-project-export'
+   if(!project&&req.url!=='/studio-export') return next()
    const size=Number(req.headers['content-length'])
    const host=req.headers.host
    if(req.method!=='POST'||!/^((127\.0\.0\.1)|localhost):\d+$/.test(host)||
@@ -20,15 +76,22 @@ export default {
    }
    if(busy){res.writeHead(409).end('내보내기 진행 중입니다.');return}
    busy=true
-   let dir
+   let dir,job,released=false
+   const unlock=()=>{if(!released){released=true;busy=false}}
+   res.once('finish',unlock)
    try{
     const form=await new Request('http://localhost/',{method:'POST',headers:{'content-type':req.headers['content-type']},body:req,duplex:'half'}).formData()
     const ratio=form.get('ratio')||'1:1'
     const sizeOut=ratio==='16:9'?'1920:1080':ratio==='9:16'?'1080:1920':'960:960'
+    if(project){
+     job=await prepare(form,ratio)
+     if(!job){res.writeHead(204).end();return}
+    }
     const clips=form.getAll('clip'),cuts=JSON.parse(form.get('cuts'))
     if(!clips.length||clips.length>30||cuts.length!==clips.length)throw Error('shots')
     dir=await mkdtemp(join(tmpdir(),'studio-'))
     const args=['-nostdin','-loglevel','error'],filters=[]
+    if(project)args.push('-filter_complex_threads','2')
     let frames=0
     for(const [i,file] of clips.entries()){
      const [start,length]=cuts[i]
@@ -36,6 +99,7 @@ export default {
      const n=Math.round(length*24)
      frames+=n
      await writeFile(join(dir,i+'.mp4'),new Uint8Array(await file.arrayBuffer()))
+     if(project)args.push('-threads','2')
      args.push('-protocol_whitelist','file','-f','mov','-ss',String(start),'-i',i+'.mp4')
      filters.push('['+i+':v]setpts=PTS-STARTPTS,fps=24,scale='+sizeOut+':force_original_aspect_ratio=decrease,pad='+sizeOut+':(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration='+length+',trim=end_frame='+n+',setpts=PTS-STARTPTS[v'+i+']')
     }
@@ -44,13 +108,21 @@ export default {
     await run('ffmpeg',[...args,'-filter_complex',filters.join(';'),'-map','[out]','-an','-r','24','-c:v','libx264','-preset','veryfast','-crf','17','-movflags','+faststart','scene.mp4'],opts)
     const check=await run('ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=nb_frames','-of','csv=p=0','scene.mp4'],opts)
     if(Number(check.stdout)!==frames)throw Error('frames')
+    if(project){
+     const last=form.get('last')==='1'
+     await sendPart(job,dir,frames,last,res)
+     if(!last)job=undefined
+     return
+    }
     const data=await readFile(join(dir,'scene.mp4'))
     res.writeHead(200,{'Content-Type':'video/mp4','Cache-Control':'no-store'}).end(data)
    }catch(e){
     console.error('MP4 export:',e.message)
+    if(res.headersSent||res.destroyed){res.destroy();return}
     res.writeHead(500).end('내보내기 실패. FFmpeg와 ffprobe 설치, 채택 영상 및 재생 구간을 확인하세요.')
    }finally{
-    busy=false
+    unlock()
+    if(job)await discard(job)
     if(dir)await rm(dir,{recursive:true,force:true,maxRetries:3}).catch(console.warn)
    }
   })

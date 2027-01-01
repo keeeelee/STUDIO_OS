@@ -1,4 +1,5 @@
 
+import ProjectExport from '@/components/ProjectExport';
 import ShotList, { ShotProgress, useShotMedia } from '@/components/ShotList';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -89,6 +90,7 @@ export default function ScriptWorkspacePage() {
 
   const [project, setProject] = useState<Project | null>(null);
   const [script, setScript] = useState<Script | null>(null);
+  const [exportJump,setExportJump] = useState<{sceneId:string;shotId:string}|null>(null);
   const shotMedia = useShotMedia(projectId,script?.content.scenes);
   const [versions, setVersions] = useState<ScriptVersion[]>([]);
   const [savedSnapshot, setSavedSnapshot] = useState('');
@@ -1201,7 +1203,7 @@ onClick={() => {
         />
       </section>
 
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-100">장면 구성</h2>
           <p className="mt-1 text-xs text-slate-500">
@@ -1209,13 +1211,17 @@ onClick={() => {
           </p>
         </div>
 
-        <button
-          onClick={addScene}
-          className="btn-primary flex items-center gap-2"
-        >
-          <Plus size={15} />
-          장면 추가
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <ProjectExport key={script.id} title={project.title} ratio={project.aspect_ratio??'1:1'}
+            scenes={script.content.scenes} media={shotMedia}
+            locate={(sceneId,shotId)=>{
+              setExpandedScenes(ids=>ids.includes(sceneId)?ids:[...ids,sceneId]);
+              setExportJump({sceneId,shotId});
+            }}/>
+          <button type="button" onClick={addScene} className="btn-primary">
+            <Plus size={15} />장면 추가
+          </button>
+        </div>
       </div>
 
       {script.content.scenes.length === 0 ? (
@@ -1506,7 +1512,7 @@ onClick={() => {
                         </button>
                       </div>
                     </div>
-                    <ShotList ratio={project.aspect_ratio??'1:1'} scene={scene} scriptId={script?.id} media={shotMedia}
+                    <ShotList jump={exportJump?.sceneId===scene.id ? {shotId:exportJump.shotId,done:()=>setExportJump(null)} : undefined} ratio={project.aspect_ratio??'1:1'} scene={scene} scriptId={script?.id} media={shotMedia}
                       change={shots => updateScene(scene.id, { shots })} />
                   </div>
                 )}
