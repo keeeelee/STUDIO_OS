@@ -127,6 +127,7 @@ export interface ScriptScene {
 }
 
 export interface ScriptContent {
+  projectAudio?: { assetId: string; volume: number };
   captions?: boolean;
   scenes: ScriptScene[];
 }

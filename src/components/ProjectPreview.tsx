@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, ChevronLeft, ChevronRight, Film, Loader2, Pause, Play, RotateCcw, X } from 'lucide-react';
 import { createMediaSignedUrl } from '@/lib/media';
+import { timelineAudio, type ProjectTrack } from '@/lib/projectAudio';
 import { CaptionLayer } from './ScriptCaptions';
 import { FramePool, TimelineFrame } from './TimelineFrame';
 import type { Plan } from './ProjectExport';
@@ -13,7 +14,7 @@ type Props = {
   locate: (sceneId: string, shotId: string) => void;
 };
 type Cut = Plan['clips'][number] & { offset: number; frames: number };
-type View = { index: number; frame: number; playing: boolean; loading: boolean; error: boolean };
+type View = { index: number; frame: number; playing: boolean; loading: boolean; error: false | 'audio' | 'video' };
 const initial: View = { index: 0, frame: 0, playing: false, loading: true, error: false };
 const fps = 24;
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -34,11 +35,13 @@ export function timeline(plan: Plan): Cut[] {
   });
 }
 
-function player(host: HTMLDivElement, cuts: Cut[], main: { current: HTMLVideoElement | null }, update: (view: View) => void) {
+function player(host: HTMLDivElement, cuts: Cut[], main: { current: HTMLVideoElement | null }, update: (view: View) => void, track: ProjectTrack | null) {
   const total = cuts[cuts.length - 1].offset + cuts[cuts.length - 1].frames;
   let state = initial;
   let elapsed = 0, animation = 0, lastTick = 0, lastMove = 0;
   let disposed = false;
+  const newAudio = () => track ? timelineAudio(track, () => fail('audio')) : null;
+  let sound = newAudio();
   function publish(changes: Partial<View>) {
     if (disposed) return;
     state = { ...state, ...changes };
@@ -90,20 +93,31 @@ function player(host: HTMLDivElement, cuts: Cut[], main: { current: HTMLVideoEle
     const target = Math.min(slot.target, Math.max(0, v.duration - 0.001));
     if (Math.abs(v.currentTime - target) > 0.0001) v.currentTime = target;
   }
-  function stop() {
+  function stop(continuous = false) {
+    if (!continuous) sound?.pause();
     cancelAnimationFrame(animation);
     current?.video.pause();
   }
-  function fail() {
+  function fail(reason: 'audio' | 'video' = 'video') {
     stop();
-    publish({ error: true, loading: false, playing: false });
+    publish({ error: reason, loading: false, playing: false });
   }
   function tick(now: number) {
     if (!current || disposed) return;
     const { video: v, index } = current;
     const cut = cuts[index];
-    if (current.failed || v.error || (now - lastMove > 20000 && !document.hidden)) { fail(); return; }
-    if (v.readyState < 2 || v.seeking) {
+    const at = cut.offset / fps + elapsed;
+    if (current.failed || v.error) { fail(); return; }
+    const audioReady = !sound || sound.ready(at);
+    if (state.error) return;
+    if (now - lastMove > 20000 && !document.hidden) { fail(audioReady ? 'video' : 'audio'); return; }
+    const buffering = sound && state.playing && !v.ended && v.readyState < 3 && v.currentTime + 0.05 < v.duration;
+    if (v.readyState < 2 || v.seeking || !audioReady || buffering) {
+      if (sound && state.playing) {
+        sound.pause();
+        if (!audioReady) v.pause();
+        if (!state.loading) publish({ loading: true });
+      }
       lastTick = now;
       animation = requestAnimationFrame(tick);
       return;
@@ -132,17 +146,23 @@ function player(host: HTMLDivElement, cuts: Cut[], main: { current: HTMLVideoEle
     if (elapsed > before) lastMove = now;
     const local = Math.floor(elapsed * fps + 1e-5);
     if (local >= cut.frames) {
-      if (index + 1 < cuts.length) cue(index + 1, 0, true);
+      if (index + 1 < cuts.length) cue(index + 1, 0, true, false, true);
       else cue(index, cut.frames, false);
       return;
     }
+    sound?.playAt(cut.offset / fps + elapsed);
     if (cut.offset + local !== state.frame) publish({ frame: cut.offset + local });
     animation = requestAnimationFrame(tick);
   }
-  function cue(index: number, frame = 0, playing = false, reload = false) {
+  function cue(index: number, frame = 0, playing = false, reload = false, continuous = false) {
     if (disposed || !cuts[index]) return;
-    stop();
+    stop(continuous);
+    if (state.error === 'audio') {
+      sound?.dispose();
+      sound = newAudio();
+    }
     const cut = cuts[index];
+    if (!continuous) sound?.seek((cut.offset + frame) / fps);
     if (reload || current?.index !== index || current.failed) {
       release(current);
       if (next?.index === index && !next.failed) current = next;
@@ -166,6 +186,7 @@ function player(host: HTMLDivElement, cuts: Cut[], main: { current: HTMLVideoEle
   function toggle() {
     if (state.error) { cue(state.index, state.frame - cuts[state.index].offset, false, true); return; }
     if (state.playing) {
+      sound?.pause();
       current?.video.pause();
       publish({ playing: false });
       return;
@@ -188,6 +209,7 @@ function player(host: HTMLDivElement, cuts: Cut[], main: { current: HTMLVideoEle
       disposed = true;
       document.removeEventListener('visibilitychange', pauseHidden);
       stop();
+      sound?.dispose();
       main.current = null;
       release(current);
       release(next);
@@ -255,7 +277,7 @@ export default function ProjectPreview({ plan, title, ratio, close, locate }: Pr
     el.showModal();
     playButton.current?.focus({ preventScroll: true });
     document.body.style.overflow = 'hidden';
-    const p = engine.current = player(host.current!, cuts, main, setView);
+    const p = engine.current = player(host.current!, cuts, main, setView, plan.track);
     return () => {
       engine.current = null;
       p.destroy();
@@ -263,7 +285,7 @@ export default function ProjectPreview({ plan, title, ratio, close, locate }: Pr
       el.close();
       document.body.style.overflow = previous;
     };
-  }, [cuts, pool]);
+  }, [cuts, pool, plan.track]);
 
   useEffect(() => {
     const container = list.current;
@@ -321,7 +343,7 @@ export default function ProjectPreview({ plan, title, ratio, close, locate }: Pr
       <h2 id="full-preview-title" className="shrink-0 text-sm font-semibold">프로젝트 전체 미리보기</h2>
       <span className="ml-3 mr-2 min-w-0 truncate text-xs text-slate-400">{title}</span>
       {!!plan.cues.length && <span className="shrink-0 text-xs text-accent">대본 자막</span>}
-      <span className="ml-auto mr-3 hidden shrink-0 text-xs text-slate-400 sm:inline">{ratio}　24fps　무음</span>
+      <span className="ml-auto mr-3 hidden shrink-0 text-xs text-slate-400 sm:inline">{ratio}　24fps　{plan.track?'오디오 '+plan.track.volume+'%':'무음'}</span>
       <button type="button" className={control + ' ml-auto sm:ml-0'} aria-label="미리보기 닫기" onClick={close}><X size={18}/></button>
     </header>
     <div className="space-y-4 p-3 text-xs sm:p-5">
@@ -334,16 +356,16 @@ export default function ProjectPreview({ plan, title, ratio, close, locate }: Pr
               <div ref={host} className="absolute left-0 top-0 h-full w-full" aria-hidden="true"/>
               {!loading && !error && <CaptionLayer cues={plan.cues} frame={Math.min(frame,total-1)} ratio={ratio}/>}
               <button type="button" className="absolute left-0 top-0 h-full w-full focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-                aria-label={error ? '영상 다시 불러오기' : playing ? '화면에서 일시정지' : '화면에서 재생'} onClick={toggle}/>
+                aria-label={error ? '다시 불러오기' : playing ? '화면에서 일시정지' : '화면에서 재생'} onClick={toggle}/>
               {loading && !error && <span role="status" className="pointer-events-none absolute left-0 top-0 h-full w-full grid place-items-center">
                 <Loader2 size={22} className="animate-spin text-accent"/><span className="sr-only">영상 준비 중</span>
               </span>}
               {error && <div role="alert" className="absolute left-0 top-0 h-full w-full flex flex-col items-center justify-center gap-3 bg-black/85 p-3 text-center">
                 <AlertTriangle className="text-amber-300" size={21}/>
-                <p>{cut.label} 영상을 재생할 수 없어요.</p>
+                <p>{error==='audio'?'프로젝트 음원을 재생할 수 없어요. 오디오 설정에서 원본을 확인해 주세요.':cut.label+' 영상을 재생할 수 없어요.'}</p>
                 <div className="flex flex-wrap justify-center gap-2">
                   <button type="button" className="btn-ghost" onClick={toggle}>다시 시도</button>
-                  <button type="button" className="btn-ghost" onClick={edit}>쇼트 확인</button>
+                  <button type="button" className="btn-ghost" onClick={error==='audio'?close:edit}>{error==='audio'?'닫기':'쇼트 확인'}</button>
                 </div>
               </div>}
             </div>
@@ -351,7 +373,7 @@ export default function ProjectPreview({ plan, title, ratio, close, locate }: Pr
           <div className="mt-3 flex flex-wrap items-center space-x-1 sm:space-x-2">
             <button type="button" aria-label="처음으로" className={control} onClick={() => go(0)}><RotateCcw size={15}/></button>
             <button type="button" aria-label="이전 쇼트" className={control} disabled={!index} onClick={() => jump(index - 1)}><ChevronLeft size={18}/></button>
-            <button type="button" ref={playButton} disabled={error} onClick={toggle}
+            <button type="button" ref={playButton} disabled={!!error} onClick={toggle}
               className="inline-flex h-8 items-center justify-center rounded-lg bg-accent px-3 font-semibold text-ink-950 hover:bg-accent-dim disabled:opacity-40">
               {playing ? <Pause className="mr-1.5" size={14}/> : <Play className="mr-1.5" size={14}/>}
               {playing ? '일시정지' : finished ? '다시 재생' : '연속 재생'}
@@ -374,6 +396,7 @@ export default function ProjectPreview({ plan, title, ratio, close, locate }: Pr
               <span className="tabular-nums text-slate-300">원본 구간　{seconds(cut.start)} – {seconds(cut.start + cut.length)}</span>
               <button type="button" className="inline-flex items-center gap-1 font-semibold text-accent hover:underline" onClick={edit}>쇼트로 이동<ArrowUpRight size={13}/></button>
             </div>
+            {plan.track && <p className="truncate text-accent" title={plan.track.name}>오디오 {plan.track.volume}% · {plan.track.name}</p>}
             {!!plan.empty.length && <p className="break-words text-[11px] text-slate-400">쇼트가 없어 건너뛴 씬 · {plan.empty.join(', ')}</p>}
           </div>
         </aside>

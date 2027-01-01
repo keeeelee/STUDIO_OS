@@ -3,10 +3,13 @@ import { appendCaptions, sceneCaptions, verifyCaptions, type Cue } from '@/lib/c
 import ProjectPreview from './ProjectPreview';
 import { AlertTriangle, ArrowRight, Check, Clapperboard, Download, Loader2, Play, X } from 'lucide-react';
 import { createMediaSignedUrl } from '@/lib/media';
-import type { ScriptScene } from '@/lib/types';
+import type { Script, ScriptScene } from '@/lib/types';
+import { projectTrack, audioBlob, type ProjectTrack } from '@/lib/projectAudio';
 import { exportReport, type ExportMedia } from './ExportCheck';
 
+type Sound = { track: ProjectTrack | null; error?: string };
 type Props = {
+  script: Script;
   captions?: boolean;
   title: string;
   ratio: string;
@@ -20,7 +23,7 @@ const seconds=(frames:number)=>Number((frames/24).toFixed(2))+'초';
 const number=(value:number)=>String(value).padStart(2,'0');
 
 // The script arrays are the edit order, including collapsed scenes.
-export function projectPlan({ scenes, media, ratio, captions }:Pick<Props,'scenes'|'media'|'ratio'|'captions'>) {
+export function projectPlan({ scenes, media, ratio, captions }:Pick<Props,'scenes'|'media'|'ratio'|'captions'>, sound:Sound={track:null}) {
   const cues:Cue[]=[];
   let offset=0, captionError='';
   const paths=new Map(media.assets.filter(a=>a.media_type==='video' && a.storage_path).map(a=>[a.id,a.storage_path]));
@@ -55,11 +58,11 @@ export function projectPlan({ scenes, media, ratio, captions }:Pick<Props,'scene
     return [{id:scene.id,number:scene.scene_number,count:shots.length,frames,issues}];
   });
   const issues=groups.flatMap(g=>g.issues);
-  return {clips,groups,empty,cues,captionError,frames:groups.reduce((sum,g)=>sum+g.frames,0),
+  return {clips,groups,empty,cues,captionError,track:sound.track,audioError:sound.error,frames:groups.reduce((sum,g)=>sum+g.frames,0),
     count:groups.reduce((sum,g)=>sum+g.count,0),
-    blocked:!!captionError || !!media.error || !clips.length || issues.some(i=>i.required),
+    blocked:!!sound.error || !!captionError || !!media.error || !clips.length || issues.some(i=>i.required),
     waiting:media.pending || issues.some(i=>i.waiting),
-    review:!!(issues.length||empty.length||cues.length)};
+    review:!!(sound.track||issues.length||empty.length||cues.length)};
 }
 export type Plan=ReturnType<typeof projectPlan>;
 
@@ -77,7 +80,7 @@ function saveFile(blob:Blob,title:string){
 const endpoint='/studio-project-export';
 const headers={'X-Studio':'export'};
 const maxBytes=255*1024**2;
-async function render(clips:Clip[],ratio:string,signal:AbortSignal,progress:(s:Status)=>void,cues:Cue[]){
+async function render(clips:Clip[],ratio:string,signal:AbortSignal,progress:(s:Status)=>void,cues:Cue[],track:ProjectTrack|null){
   let frameOffset=0;
   const job=crypto.randomUUID();
   let part=0,bytes=0,done=0;
@@ -149,7 +152,25 @@ async function render(clips:Clip[],ratio:string,signal:AbortSignal,progress:(s:S
       // Limit decoder memory and command length on Windows, independent of total project length.
       if(batch.length===8 && i<count-1)await send(false);
     }
-    return (await send(true))!;
+    if(!track)return (await send(true))!;
+    // Finish video first. The audio has its own request and never repeats at a batch boundary.
+    await send(false);
+    progress({message:'프로젝트 음원 불러오는 중',done:count,count});
+    const body=new FormData();
+    body.set('job',job); body.set('ratio',ratio);
+    body.set('part',String(part)); body.set('last','1');
+    body.set('volume',String(track.volume));
+    body.set('audio',await audioBlob(track,signal),'track.bin');
+    progress({message:'오디오를 포함한 MP4 만드는 중',done:count,count});
+    const response=await fetch(endpoint,{method:'POST',headers,body,
+      signal:AbortSignal.any([signal,AbortSignal.timeout(720000)])});
+    if(response.status===409)throw Error('다른 내보내기가 진행 중이에요. 잠시 후 다시 시도해 주세요.');
+    if(!response.ok || response.headers.get('X-Studio-Audio')!=='1' ||
+      response.headers.get('content-type')?.split(';')[0]!=='video/mp4')
+      throw Error('오디오를 합치지 못했어요. 개발 서버를 다시 시작하고 MP3 또는 WAV 파일로 시도해 주세요.');
+    const result=await response.blob();
+    if(!result.size)throw Error('완성된 MP4가 비어 있어요.');
+    return result;
   }catch(e){
     if(part>0){
       const body=new FormData();
@@ -163,6 +184,10 @@ async function render(clips:Clip[],ratio:string,signal:AbortSignal,progress:(s:S
 export default function ProjectExport(props:Props){
   const {title,ratio,scenes,media,locate}=props;
   const [preview,setPreview]=useState<Plan|null>(null);
+  const [sound,setSound]=useState<Sound>({track:null});
+  const [checking,setChecking]=useState(false);
+  const lookup=useRef<AbortController|null>(null);
+  useEffect(()=>()=>{lookup.current?.abort();lookup.current=null;setChecking(false);},[props.script]);
   const [open,setOpen]=useState(false);
   const [status,setStatus]=useState<Status|null>(null);
   const [error,setError]=useState('');
@@ -184,7 +209,7 @@ export default function ProjectExport(props:Props){
     running.current=controller;
     setError('');
     try{
-      const file=await render(plan.clips,ratio,controller.signal,setStatus,plan.cues);
+      const file=await render(plan.clips,ratio,controller.signal,setStatus,plan.cues,plan.track);
       if(!controller.signal.aborted){saveFile(file,title);setOpen(false);}
     }catch(e){
       if(!controller.signal.aborted)setError(e instanceof DOMException && e.name==='TimeoutError' ?
@@ -196,32 +221,46 @@ export default function ProjectExport(props:Props){
       if(!controller.signal.aborted)setStatus(null);
     }
   }
-  function request(){
-    if(open||running.current)return;
-    setError('');setOpen(true);
-    const p=projectPlan(props);
-    if(!p.review && !p.blocked && !p.waiting)void start(p);
-  }
-  function showPreview(){
-    if(open||preview||running.current||media.pending)return;
-    const snapshot=projectPlan(props);
+  async function request(previewing:boolean){
+    if(open||preview||running.current||lookup.current||media.pending)return;
     setError('');
-    setPreview(snapshot);
-    if(snapshot.blocked)setOpen(true);
+    let selected:Sound={track:null};
+    if(props.script.content.projectAudio && props.script.content.projectAudio.volume!==0){
+      const controller=new AbortController();
+      lookup.current=controller;
+      setChecking(true);
+      try{
+        selected={track:await projectTrack(props.script,controller.signal)};
+      }catch(e){
+        selected.error=e instanceof Error && !(e instanceof TypeError)?e.message:'음원 연결을 확인해 주세요.';
+      }
+      if(controller.signal.aborted)return;
+      lookup.current=null;
+      setChecking(false);
+    }
+    setSound(selected);
+    const p=projectPlan(props,selected);
+    if(previewing){
+      setPreview(p);
+      if(p.blocked)setOpen(true);
+    }else{
+      setOpen(true);
+      if(!p.review && !p.blocked && !p.waiting)void start(p);
+    }
   }
-  const plan=useMemo(()=>open?(preview??projectPlan(props)):null,[open,preview,props]);
+  const plan=useMemo(()=>open?(preview??projectPlan(props,sound)):null,[open,preview,props,sound]);
   const hasShots=scenes.some(s=>s.shots?.length);
   return <>
-    <button type="button" className="btn-ghost" onClick={showPreview} aria-haspopup="dialog"
-      disabled={!hasShots || media.pending || !!status}
+    <button type="button" className="btn-ghost" onClick={()=>void request(true)} aria-haspopup="dialog"
+      disabled={!hasShots || media.pending || checking || !!status}
       title={hasShots?'채택한 영상을 대본 순서대로 연속 재생':'쇼트를 추가하면 미리 볼 수 있어요.'}>
-      <Play size={15}/>전체 미리보기
+      {checking?<Loader2 size={15} className="animate-spin"/>:<Play size={15}/>}전체 미리보기
     </button>
     {preview && !preview.blocked && <ProjectPreview plan={preview} title={title} ratio={ratio} close={close}
       locate={(sceneId,shotId)=>{close();locate(sceneId,shotId);}}/>}
-    <button type="button" className="btn-ghost" onClick={request} aria-haspopup="dialog"
-      disabled={!hasShots || media.pending || !!status}
-      title={!hasShots?'쇼트를 추가하면 프로젝트를 내보낼 수 있어요.':'대본 순서대로 전체 쇼트를 무음 MP4로 저장'}>
+    <button type="button" className="btn-ghost" onClick={()=>void request(false)} aria-haspopup="dialog"
+      disabled={!hasShots || media.pending || checking || !!status}
+      title={!hasShots?'쇼트를 추가하면 프로젝트를 내보낼 수 있어요.':'대본 순서대로 전체 쇼트를 MP4로 저장'}>
       <Download size={15}/>프로젝트 MP4 내보내기
     </button>
     {plan && <dialog ref={dialog} aria-labelledby="project-export-title"
@@ -240,7 +279,8 @@ export default function ProjectExport(props:Props){
           <b className="mr-3 text-accent">{plan.groups.length}개 씬 · {plan.count}컷</b>
           <span className="mr-2">예상 {seconds(plan.frames)}</span>
           {!!plan.cues.length && <span className="mr-2 text-accent">대본 자막 포함 · {plan.cues.length}개</span>}
-          <span className="ml-auto">{ratio} · 24fps · 무음</span>
+          <span className="ml-auto">{ratio} · 24fps · {plan.audioError?'오디오 확인 필요':plan.track?'오디오 포함':'무음'}</span>
+          {plan.track && <p className="mt-2 w-full truncate text-accent" title={plan.track.name}>오디오 {plan.track.volume}% · {plan.track.name}</p>}
         </div>
         {status ? <div role="status" className="space-y-3 p-5">
           <div className="flex items-center gap-2 text-sm"><Loader2 size={16} className="shrink-0 animate-spin text-accent"/>
@@ -275,8 +315,8 @@ export default function ProjectExport(props:Props){
             </div>)}
           </div>
           <footer className="space-y-3 border-t border-line bg-ink-850 px-5 py-4">
-            <p role={error||media.error||plan.captionError?'alert':'status'} className={'text-xs leading-relaxed '+(error||media.error||plan.captionError?'text-rose-300':'text-slate-300')}>
-              {error || media.error || plan.captionError || (plan.blocked?'표시된 쇼트의 채택 영상과 재생 구간을 확인해 주세요.':
+            <p role={error||media.error||plan.audioError||plan.captionError?'alert':'status'} className={'text-xs leading-relaxed '+(error||media.error||plan.audioError||plan.captionError?'text-rose-300':'text-slate-300')}>
+              {error || media.error || plan.audioError || plan.captionError || (plan.blocked?'표시된 쇼트의 채택 영상과 재생 구간을 확인해 주세요.':
                 plan.waiting?'영상 정보를 확인하고 있어요.':plan.groups.some(g=>g.issues.length)?
                 '현재 채택 영상과 편집 구간을 사용합니다. 화면비가 다르면 검은 여백이 생길 수 있어요.':
                 '위 순서대로 한 개의 MP4 파일을 만듭니다.')}

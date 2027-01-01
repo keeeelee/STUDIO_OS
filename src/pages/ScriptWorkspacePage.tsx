@@ -1,4 +1,5 @@
 
+import ProjectAudio from '@/components/ProjectAudio';
 import ScriptCaptions from '@/components/ScriptCaptions';
 import ProjectExport from '@/components/ProjectExport';
 import ShotList, { ShotProgress, useShotMedia } from '@/components/ShotList';
@@ -1215,7 +1216,8 @@ onClick={() => {
         <div className="flex flex-wrap items-center gap-2">
           <ScriptCaptions key={'captions-' + script.id} content={script.content}
             ratio={project.aspect_ratio ?? '1:1'} apply={updateContent}/>
-          <ProjectExport captions={script.content.captions} key={script.id} title={project.title} ratio={project.aspect_ratio??'1:1'}
+          <ProjectAudio key={'audio-' + script.id} script={script} apply={updateContent}/>
+          <ProjectExport script={script} captions={script.content.captions} key={script.id} title={project.title} ratio={project.aspect_ratio??'1:1'}
             scenes={script.content.scenes} media={shotMedia}
             locate={(sceneId,shotId)=>{
               setExpandedScenes(ids=>ids.includes(sceneId)?ids:[...ids,sceneId]);

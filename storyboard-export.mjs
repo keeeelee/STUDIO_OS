@@ -34,7 +34,7 @@ async function captionInput(form,dir,ratio,frames,input,args,filters){
  filters.push('[picture][subs]overlay=0:H-h:repeatlast=1:format=yuv420[out]')
  return true
 }
-// Only encoded parts survive between requests. Paths are generated locally.
+// Only encoded video parts survive between requests. Paths are generated locally.
 const projects=new Map()
 async function discard(job){
  if(!job)return
@@ -69,8 +69,11 @@ async function sendPart(job,dir,frames,last,res){
   res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({next:part+1}))
   return
  }
- let output=file
- if(part>0){
+ await finishProject(job,res)
+}
+async function finishProject(job,res,audioForm){
+ let output='part0.mp4'
+ if(job.frames.length>1){
   const opts={cwd:job.dir,timeout:300000,windowsHide:true}
   // Frame-based durations avoid accumulating MP4 millisecond rounding at the joins.
   const list=job.frames.map((n,i)=>'file part'+i+'.mp4\nduration '+(n/24).toFixed(6)+'\n').join('')
@@ -81,10 +84,40 @@ async function sendPart(job,dir,frames,last,res){
   const check=await run('ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=nb_frames','-of','csv=p=0',output],opts)
   if(Number(check.stdout)!==job.frames.reduce((a,b)=>a+b,0))throw Error('project frame count')
  }
+ if(audioForm){
+  const uploads=audioForm.getAll('audio'),file=uploads[0],volume=audioForm.get('volume')
+  if(uploads.length!==1||!file||typeof file.arrayBuffer!=='function'||!file.size||file.size>255*1024**2||
+     typeof volume!=='string'||!/^(?:[1-9]\d?|100)$/.test(volume))throw Error('invalid audio')
+  const frames=job.frames.reduce((a,b)=>a+b,0)
+  output=await addProjectAudio(job.dir,output,frames,file,Number(volume))
+  res.setHeader('X-Studio-Audio','1')
+ }
  projects.delete(job.id)
  const path=join(job.dir,output)
  res.writeHead(200,{'Content-Type':'video/mp4','Content-Length':(await stat(path)).size,'Cache-Control':'no-store'})
  await pipeline(createReadStream(path),res)
+}
+// One audio pass on the complete, captioned timeline. Keep the original video packets.
+// 48 kHz / 24 fps = exactly 2,000 samples per output frame, including at part joins.
+async function addProjectAudio(dir,video,frames,file,volume){
+ const opts={cwd:dir,timeout:300000,windowsHide:true}
+ const output='with-audio.mp4'
+ const samples=frames*2000
+ await writeFile(join(dir,'track.bin'),new Uint8Array(await file.arrayBuffer()))
+ const source=['-protocol_whitelist','file','-format_whitelist','wav,mp3,mov,mp4,m4a,3gp,3g2,mj2,aac,flac,ogg,matroska,webm,aiff','-i','track.bin']
+ const info=await run('ffprobe',['-v','error','-select_streams','a:0','-show_entries','stream=codec_type','-of','csv=p=0',...source],opts)
+ if(info.stdout.trim()!=='audio')throw Error('no audio stream')
+ const filter='aresample=48000,asetpts=N/SR/TB,volume='+(volume/100)+',apad=whole_len='+samples+',atrim=end_sample='+samples
+ await run('ffmpeg',['-nostdin','-loglevel','error','-xerror','-protocol_whitelist','file','-f','mov','-i',video,
+  ...source,'-map','0:v:0','-map','1:a:0','-c:v','copy','-af',filter,
+  '-c:a','aac','-ar','48000','-ac','2','-b:a','192k','-movflags','+faststart',output],opts)
+ const result=await run('ffprobe',['-v','error','-show_entries','stream=codec_type,codec_name,nb_frames,duration,sample_rate','-of','json',output],opts)
+ const streams=JSON.parse(result.stdout).streams
+ const audio=streams.find(s=>s.codec_type==='audio')
+ if(Number(streams.find(s=>s.codec_type==='video')?.nb_frames)!==frames||
+    audio?.codec_name!=='aac'||Number(audio.sample_rate)!==48000||!(Math.abs(Number(audio.duration)-frames/24)<0.024))
+  throw Error('audio timeline mismatch')
+ return output
 }
 export default {
  name:'storyboard-local-export',
@@ -112,6 +145,11 @@ export default {
     if(project){
      job=await prepare(form,ratio)
      if(!job){res.writeHead(204).end();return}
+     if(form.has('audio')||form.has('volume')){
+      if(!job.frames.length||form.get('last')!=='1'||form.has('clip'))throw Error('invalid audio part')
+      await finishProject(job,res,form)
+      return
+     }
     }
     const clips=form.getAll('clip'),cuts=JSON.parse(form.get('cuts'))
     if(!clips.length||clips.length>30||cuts.length!==clips.length)throw Error('shots')
