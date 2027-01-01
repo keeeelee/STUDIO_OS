@@ -2,7 +2,8 @@ import { draftEnglish, startDraftServer } from './draft.js';
 
 import { authenticateWorker } from './auth.js';
 import { supabase } from './supabase.js';
-import { generateHiggsfieldVideo } from './engines/higgsfield.js';
+import { generateHiggsfieldVideo, resumeHiggsfieldVideo } from './engines/higgsfield.js';
+import { begin, deferLookup, finish, forget, recoverInterrupted, saveOutput, track, type Ticket } from './recovery.js';
 import {
   submitImageGeneration,
   getGenerationHistory,
@@ -146,6 +147,7 @@ async function saveGeneratedOutput(
   projectId: string,
   userId: string,
   promptId: string,
+  ticket?: Ticket,
 ): Promise<void> {
   const imageBuffer = await downloadGeneratedImage(image);
 
@@ -154,56 +156,24 @@ async function saveGeneratedOutput(
     `${generationId}/${runId}/` +
     `output_${String(outputIndex).padStart(3, '0')}.png`;
 
-  const { error: uploadError } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .upload(storagePath, imageBuffer, {
-      contentType: 'image/png',
-      upsert: false,
-    });
-
-  if (uploadError) {
-    throw new Error(
-      `Storage 업로드 실패: ${uploadError.message}`,
-    );
-  }
-
-  const { error: insertError } = await supabase
-    .from('ai_generation_outputs')
-    .insert({
-      user_id: userId,
-      run_id: runId,
-      output_index: outputIndex,
-      output_type: 'image',
-      status: 'available',
-      file_name: image.filename,
-      mime_type: 'image/png',
-      file_size: imageBuffer.length,
-      bucket_id: STORAGE_BUCKET,
-      storage_path: storagePath,
-      metadata: {
-        provider: 'comfyui',
-        prompt_id: promptId,
-        original_filename: image.filename,
-        original_subfolder: image.subfolder,
-      },
-    });
-
-  if (insertError) {
-    const { error: cleanupError } = await supabase.storage
-      .from(STORAGE_BUCKET)
-      .remove([storagePath]);
-
-    if (cleanupError) {
-      console.error(
-        '업로드 파일 정리 실패:',
-        cleanupError.message,
-      );
-    }
-
-    throw new Error(
-      `생성 결과 DB 등록 실패: ${insertError.message}`,
-    );
-  }
+  await saveOutput(ticket, {
+    user_id: userId,
+    run_id: runId,
+    output_index: outputIndex,
+    output_type: 'image',
+    status: 'available',
+    file_name: image.filename,
+    mime_type: 'image/png',
+    file_size: imageBuffer.length,
+    bucket_id: STORAGE_BUCKET,
+    storage_path: storagePath,
+    metadata: {
+      provider: 'comfyui',
+      prompt_id: promptId,
+      original_filename: image.filename,
+      original_subfolder: image.subfolder,
+    },
+  }, imageBuffer);
 
   console.log(`결과 ${outputIndex} 저장 완료`);
   console.log(`Storage: ${storagePath}`);
@@ -215,6 +185,7 @@ async function processVideoGeneration(
   projectId: string,
   userId: string,
   prompt: string,
+  ticket?: Ticket,
 ): Promise<void> {
   const asset = await loadReferenceAsset(runId, projectId, userId);
 
@@ -245,61 +216,53 @@ async function processVideoGeneration(
   console.log('Starting Higgsfield video generation: 5 seconds, 1 output');
 
   const { requestId, buffer } = await generateHiggsfieldVideo(
-    prompt,
-    signed.signedUrl,
-    runId,
+    prompt, signed.signedUrl, runId,
+    id => track(ticket, { kind: 'video', id, index: 1 }),
   );
+  await saveVideo(ticket, runId, generationId, projectId, userId, model, requestId, buffer);
+}
 
+async function saveVideo(ticket: Ticket | undefined, runId: string, generationId: string,
+  projectId: string, userId: string, model: string, requestId: string, buffer: Buffer) {
   const fileName = 'output_001.mp4';
-  const storagePath = [
-    userId, projectId, 'generations', generationId, runId, fileName,
-  ].join('/');
-
-  const { error: uploadError } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .upload(storagePath, buffer, {
-      contentType: 'video/mp4',
-      upsert: false,
-    });
-
-  if (uploadError) {
-    throw new Error('Video upload failed: ' + uploadError.message);
-  }
-
-  const { error: insertError } = await supabase
-    .from('ai_generation_outputs')
-    .insert({
-      user_id: userId,
-      run_id: runId,
-      output_index: 1,
-      output_type: 'video',
-      status: 'available',
-      file_name: fileName,
-      mime_type: 'video/mp4',
-      file_size: buffer.length,
-      duration_seconds: 5,
-      bucket_id: STORAGE_BUCKET,
-      storage_path: storagePath,
-      metadata: {
-        provider: 'higgsfield',
-        model,
-        request_id: requestId,
-      },
-    });
-
-  if (insertError) {
-    const { error: cleanupError } = await supabase.storage
-      .from(STORAGE_BUCKET)
-      .remove([storagePath]);
-
-    if (cleanupError) {
-      console.error('Video cleanup failed:', cleanupError.message);
-    }
-
-    throw new Error('Video registration failed: ' + insertError.message);
-  }
-
+  const storagePath = [userId, projectId, 'generations', generationId, runId, fileName].join('/');
+  await saveOutput(ticket, {
+    user_id: userId,
+    run_id: runId,
+    output_index: 1,
+    output_type: 'video',
+    status: 'available',
+    file_name: fileName,
+    mime_type: 'video/mp4',
+    file_size: buffer.length,
+    duration_seconds: 5,
+    bucket_id: STORAGE_BUCKET,
+    storage_path: storagePath,
+    metadata: {
+      provider: 'higgsfield',
+      model,
+      request_id: requestId,
+    },
+  }, buffer);
   console.log('Video saved successfully:', storagePath);
+}
+
+async function restoreWorker(userId: string, stopping: () => boolean) {
+  await recoverInterrupted(userId, stopping, async (ticket, run, projectId, source) => {
+    if (source.kind === 'image') {
+      const images = await waitForGeneratedImages(source.id);
+      await saveGeneratedOutput(images[0], source.index, run.id, run.generation_id,
+        projectId, userId, source.id, ticket);
+      return;
+    }
+    const model = 'kling-video/v2.5-turbo/standard/image-to-video';
+    if (run.settings.paid_video_run !== run.id || run.settings.paid_video_model !== model ||
+        run.settings.paid_video_seconds !== 5 || run.requested_output_count !== 1 || source.index !== 1) {
+      throw Error('영상 승인 내역을 확인하세요.');
+    }
+    const { requestId, buffer } = await resumeHiggsfieldVideo(source.id);
+    await saveVideo(ticket, run.id, run.generation_id, projectId, userId, model, requestId, buffer);
+  });
 }
 
 async function main(): Promise<void> {
@@ -324,12 +287,18 @@ async function main(): Promise<void> {
   }
 
   let failures = 0;
+  let nextRecoveryCheck = 0;
   do {
     try {
       if (!drafts?.writing()) {
         processing = true;
-        try { await processNext(userId, watch, () => stopping); }
-        finally { processing = false; }
+        try {
+          if (watch && Date.now() >= nextRecoveryCheck) {
+            await restoreWorker(userId, () => stopping);
+            nextRecoveryCheck = Date.now() + 60000;
+          }
+          if (!stopping) await processNext(userId, watch, () => stopping);
+        } finally { processing = false; }
       }
       failures = 0;
     } catch (err) {
@@ -344,26 +313,33 @@ async function main(): Promise<void> {
 
 async function claimReadyRun(userId: string) {
   const { data: next, error } = await supabase.from('ai_generation_runs')
-    .select('id').eq('user_id', userId).eq('status', 'queued')
+    .select('id,settings').eq('user_id', userId).eq('status', 'queued')
     .contains('settings', { studio_auto: true })
     .order('created_at').order('id').limit(1).maybeSingle();
   if (error) throw new Error(error.message);
   if (!next) return null;
 
-  // Only one worker can change this row from queued to processing.
+  // Persist a local receipt before the atomic claim, including if its response is lost.
+  const ticket = begin(userId, next.id);
   const claim = await supabase.from('ai_generation_runs')
     .update({ status: 'processing', started_at: new Date().toISOString(),
+      settings: { ...next.settings, studio_attempt: ticket.token },
       completed_at: null, error_message: null })
     .eq('id', next.id).eq('user_id', userId).eq('status', 'queued')
     .contains('settings', { studio_auto: true }).select('*').maybeSingle();
   if (claim.error) throw new Error(claim.error.message);
-  return claim.data;
+  if (!claim.data) { forget(ticket); return null; }
+  return { row: claim.data, ticket };
 }
 
 async function processNext(userId: string, watch: boolean, stopping: () => boolean) {
   let claimed;
+  let ticket: Ticket | undefined;
+  let videoStarted = false;
   if (watch) {
-    claimed = await claimReadyRun(userId);
+    const owned = await claimReadyRun(userId);
+    claimed = owned?.row;
+    ticket = owned?.ticket;
   } else {
     const { data, error } = await supabase.rpc('claim_next_ai_generation_run');
     if (error) throw new Error(error.message);
@@ -439,12 +415,14 @@ async function processNext(userId: string, watch: boolean, stopping: () => boole
         throw new Error('Video generation requires exactly one output.');
       }
 
+      videoStarted = true;
       await processVideoGeneration(
         claimed.id,
         generation.id,
         generation.project_id,
         userId,
         prompt,
+        ticket,
       );
     } else {
       // 한글 프롬프트는 LM Studio로 영어 변환 → 변환 모델을 내려 VRAM 확보
@@ -524,6 +502,7 @@ async function processNext(userId: string, watch: boolean, stopping: () => boole
     editing,
   );
 
+        track(ticket, { kind: 'image', id: promptId, index });
         console.log('ComfyUI 작업 ID:', promptId);
 
         const images = await waitForGeneratedImages(promptId);
@@ -536,50 +515,28 @@ async function processNext(userId: string, watch: boolean, stopping: () => boole
           generation.project_id,
           userId,
           promptId,
+          ticket,
         );
       }
     }
 
-    const { error: completeError } = await supabase
-      .from('ai_generation_runs')
-      .update({
-        status: 'succeeded',
-        completed_at: new Date().toISOString(),
-        error_message: null,
-      })
-      .eq('id', claimed.id)
-      .eq('user_id', userId);
-
-    if (completeError) {
-      throw new Error(
-        `작업 완료 상태 저장 실패: ${completeError.message}`,
-      );
-    }
-
-    console.log('Generation complete:', generation.modality, outputCount);
   } catch (error) {
     const message = getErrorMessage(error);
-
-    console.error('Generation failed:', message);
-
-    const { error: updateError } = await supabase
-      .from('ai_generation_runs')
-      .update({
-        status: 'failed',
-        completed_at: new Date().toISOString(),
-        error_message: message,
-      })
-      .eq('id', claimed.id)
-      .eq('user_id', userId);
-
-    if (updateError) {
-      console.error(
-        '실패 상태 저장 오류:',
-        updateError.message,
-      );
+    if (deferLookup(ticket, message)) {
+      console.warn('일시적 연결 오류 · 기존 요청 결과를 다시 확인합니다.', claimed.id);
+      return;
     }
-
+    const note = ticket?.source?.kind === 'video'
+      ? ' · Higgsfield 요청 ID ' + ticket.source.id + ' · 재실행 전 처리 내역과 비용을 확인하세요.'
+      : videoStarted ? ' · 재실행 전 Higgsfield 처리 내역과 비용을 확인하세요.' : '';
+    console.error('Generation failed:', message);
+    await finish(userId, claimed.id, ticket, message + note);
     if (!watch) throw error;
+    return;
+  }
+  // Do not mark a successful generation failed if only the final acknowledgement was lost.
+  if (await finish(userId, claimed.id, ticket)) {
+    console.log('Generation complete:', claimed.id);
   }
 }
 

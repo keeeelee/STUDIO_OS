@@ -45,6 +45,7 @@ export async function generateHiggsfieldVideo(
   prompt: string,
   imageUrl: string,
   runId: string,
+  onAccepted?: (id: string) => void,
 ): Promise<{
   requestId: string;
   buffer: Buffer;
@@ -57,7 +58,7 @@ export async function generateHiggsfieldVideo(
     throw new Error('A valid HTTPS reference image URL is required.');
   }
 
-  let result = await request(`/${MODEL}`, {
+  const result = await request(`/${MODEL}`, {
     method: 'POST',
     headers: {
       'Idempotency-Key': runId,
@@ -77,8 +78,23 @@ export async function generateHiggsfieldVideo(
     throw new Error('Higgsfield request ID is missing.');
   }
 
+  onAccepted?.(requestId);
   console.log('Higgsfield request ID:', requestId);
+  return readVideoResult(requestId, result);
+}
 
+// Recovery can only look up a previous ID. It never calls the paid submission endpoint.
+async function videoStatus(requestId: string) {
+  const result = await request(`/requests/${encodeURIComponent(requestId)}/status`, { method: 'GET' });
+  if (result.request_id && result.request_id !== requestId) throw Error('Higgsfield request ID mismatch.');
+  return result;
+}
+
+export async function resumeHiggsfieldVideo(requestId: string) {
+  return readVideoResult(requestId, await videoStatus(requestId));
+}
+
+async function readVideoResult(requestId: string, result: HiggsfieldResponse) {
   const deadline = Date.now() + TIMEOUT_MS;
 
   while (Date.now() < deadline) {
@@ -116,9 +132,7 @@ export async function generateHiggsfieldVideo(
       setTimeout(resolve, POLL_INTERVAL_MS),
     );
 
-    result = await request(
-      `/requests/${encodeURIComponent(requestId)}/status`,
-    );
+    result = await videoStatus(requestId);
 
     console.log('Higgsfield status:', result.status);
   }
