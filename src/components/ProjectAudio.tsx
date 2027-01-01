@@ -2,12 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Music2, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
 import type { Script, ScriptContent } from '@/lib/types';
 import { createMediaSignedUrl } from '@/lib/media';
-import { audioAssets, audioLimit, sizeMessage } from '@/lib/projectAudio';
+import { audioAssets, audioLimit, sizeMessage, fitFades, trackVolume, validFade } from '@/lib/projectAudio';
 import { fps, sceneFrames } from '@/lib/captions';
 
 type Props = { script: Script; apply: (content: ScriptContent) => void };
 type Files = Awaited<ReturnType<typeof audioAssets>>;
 const seconds = (n:number) => Number(n.toFixed(2)) + '초';
+
+function FadeField({ label, value, change }: { label:string; value:string; change:(value:string)=>void }) {
+  return <label className="block min-w-0 font-medium text-slate-300">
+    {label} (초)
+    <input type="number" min="0" step="0.1" inputMode="decimal" value={value}
+      className="input mt-1.5 w-full tabular-nums" aria-invalid={!value || !validFade(Number(value))}
+      onFocus={e=>e.currentTarget.select()} onChange={e=>change(e.target.value)}/>
+  </label>;
+}
 
 function Editor({script,apply,close}: Props & {close:()=>void}) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -16,6 +25,11 @@ function Editor({script,apply,close}: Props & {close:()=>void}) {
   const [id,setId] = useState(saved?.assetId ?? '');
   const oldVolume = saved?.volume ?? 100;
   const [volume,setVolume] = useState(Number.isInteger(oldVolume) && oldVolume >= 0 && oldVolume <= 100 ? oldVolume : 100);
+  const [inText,setInText] = useState(String(saved?.fadeIn ?? 0));
+  const [outText,setOutText] = useState(String(saved?.fadeOut ?? 0));
+  const valid = !!inText && !!outText && validFade(Number(inText)) && validFade(Number(outText));
+  const fadeIn = valid ? Number(inText) : 0;
+  const fadeOut = valid ? Number(outText) : 0;
   const [files,setFiles] = useState<Files>();
   const [error,setError] = useState('');
   const [failed,setFailed] = useState(false);
@@ -23,6 +37,10 @@ function Editor({script,apply,close}: Props & {close:()=>void}) {
   const [time,setTime] = useState(0);
   const [duration,setDuration] = useState(0);
   const length = script.content.scenes.reduce((sum,s)=>sum+sceneFrames(s.shots ?? []),0)/fps;
+  const end = Math.min(duration, length || duration);
+  const fitted = fitFades({fadeIn,fadeOut},end);
+  const fading = fadeIn + fadeOut > 0;
+  const listenEnd = fading ? end : duration;
   const chosen = files?.find(file=>file.id===id);
   const large = (chosen?.file_size ?? 0) > audioLimit;
   const path = large ? undefined : chosen?.storage_path;
@@ -60,7 +78,24 @@ function Editor({script,apply,close}: Props & {close:()=>void}) {
       a.pause();a.removeAttribute('src');a.load();
     };
   },[path,id]);
-  useEffect(()=>{player.current!.volume=volume/100;},[volume]);
+  useEffect(()=>{
+    const a=player.current!;
+    let frame=0;
+    function tick() {
+      const at=a.currentTime;
+      a.volume=trackVolume(volume,{fadeIn,fadeOut},listenEnd,at);
+      if (!listenEnd || !(fadeIn || fadeOut)) return;
+      if (at>=listenEnd) {
+        a.pause();
+        if(at>listenEnd) a.currentTime=listenEnd;
+        setTime(listenEnd);
+      } else if(playing && !a.paused) {
+        frame=requestAnimationFrame(tick);
+      }
+    }
+    tick();
+    return ()=>cancelAnimationFrame(frame);
+  },[volume,fadeIn,fadeOut,listenEnd,playing]);
   function select(value:string){
     if(value===id)return;
     player.current?.pause();
@@ -70,20 +105,25 @@ function Editor({script,apply,close}: Props & {close:()=>void}) {
   function listen(){
     const a=player.current!;
     if(!a.paused){a.pause();return;}
+    if(a.ended || a.currentTime>=listenEnd) a.currentTime=0;
+    a.volume=trackVolume(volume,{fadeIn,fadeOut},listenEnd,a.currentTime);
     void a.play().catch(e=>{if(e.name!=='AbortError')setFailed(true);});
   }
   const issue=error || (large?sizeMessage:failed?'이 음원을 재생할 수 없어요. MP3 또는 WAV 파일을 확인해 주세요.':
     files && id && !chosen?'기존 음원이 없어요. 다른 음원이나 무음을 선택해 주세요.':'');
   function save(){
     const content={...script.content};
-    if(id)content.projectAudio={assetId:id,volume};
+    if(id) {
+      if(!valid || issue || !duration)return;
+      content.projectAudio={assetId:id,volume,...(fadeIn?{fadeIn}:{}),...(fadeOut?{fadeOut}:{})};
+    }
     else delete content.projectAudio;
     apply(content);close();
   }
   const options=(project:boolean)=>files?.filter(f=>!!f.project_id===project).map(f=>
     <option key={f.id} value={f.id}>{f.name}</option>);
   return <dialog ref={dialog} aria-labelledby="project-audio-title" onCancel={e=>{e.preventDefault();close();}}
-    className="m-auto max-h-[92vh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-line bg-ink-900 p-0 text-slate-100 shadow-2xl backdrop:bg-black/75">
+    className="fixed inset-x-0 top-1/2 bottom-auto mx-auto my-0 -translate-y-1/2 h-fit max-h-[92vh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-line bg-ink-900 p-0 text-slate-100 shadow-2xl backdrop:bg-black/75">
     <header className="flex items-center border-b border-line px-5 py-4">
       <Music2 size={17} className="mr-2.5 text-accent"/>
       <h2 id="project-audio-title" className="text-sm font-semibold">프로젝트 오디오</h2>
@@ -113,9 +153,13 @@ function Editor({script,apply,close}: Props & {close:()=>void}) {
             {playing?<Pause size={14}/>:<Play size={14}/>}{playing?'일시정지':'미리 듣기'}
           </button>
           <input aria-label="음원 재생 위치" className="min-w-0 flex-1 cursor-pointer accent-teal-400" type="range"
-            min={0} max={duration} step={0.01} value={time} disabled={!duration}
-            onChange={e=>{player.current!.currentTime=e.target.valueAsNumber;setTime(e.target.valueAsNumber);}}/>
-          <span className="shrink-0 tabular-nums text-slate-300">{duration?Math.floor(time)+' / '+Math.ceil(duration)+'초':'준비 중'}</span>
+            min={0} max={listenEnd} step={0.01} value={Math.min(time,listenEnd)} disabled={!duration}
+            onChange={e=>{
+              const a=player.current!, at=e.target.valueAsNumber;
+              a.volume=trackVolume(volume,{fadeIn,fadeOut},listenEnd,at);
+              a.currentTime=at;setTime(at);
+            }}/>
+          <span className="shrink-0 tabular-nums text-slate-300">{duration?Math.floor(Math.min(time,listenEnd))+' / '+seconds(listenEnd):'준비 중'}</span>
         </div>
         <div className="flex items-center space-x-3 border-t border-line pt-4">
           <label htmlFor="project-audio-volume" className="flex shrink-0 items-center font-medium">
@@ -124,6 +168,27 @@ function Editor({script,apply,close}: Props & {close:()=>void}) {
           <input id="project-audio-volume" className="min-w-0 flex-1 cursor-pointer accent-teal-400"
             type="range" min={0} max={100} step={1} value={volume} onChange={e=>setVolume(e.target.valueAsNumber)}/>
           <strong className="w-10 text-right tabular-nums text-accent">{volume}%</strong>
+        </div>
+        <div className="space-y-2 border-t border-line pt-4">
+          <div className="grid grid-cols-2 gap-3">
+            <FadeField label="페이드인" value={inText} change={setInText}/>
+            <FadeField label="페이드아웃" value={outText} change={setOutText}/>
+          </div>
+          {!valid ? <p role="alert" className="text-rose-300">0 이상의 값을 0.1초 단위로 입력해 주세요.</p>
+            : !fading || !end ? <p className="text-slate-400">0초로 설정한 효과는 꺼져요.</p>
+            : <div className="space-y-2 pt-1">
+                <svg aria-hidden="true" className="h-6 w-full rounded bg-ink-950" viewBox="0 0 100 24" preserveAspectRatio="none">
+                  <path d={`M0 23 L${100*fitted.fadeIn/end} 3 H${100*(1-fitted.fadeOut/end)} L100 23`}
+                    fill="currentColor" fillOpacity="0.18" stroke="currentColor" strokeWidth="1.5"
+                    vectorEffect="non-scaling-stroke" className="text-accent"/>
+                  <path d={`M${100*Math.min(time/end,1)} 0 v24`} stroke="white" vectorEffect="non-scaling-stroke"/>
+                </svg>
+                <p className="leading-relaxed text-slate-300" aria-live="polite">
+                  {fadeIn+fadeOut>end+1e-6 && <span className="block text-amber-300">재생 길이에 맞춰 페이드 시간을 비례 조정해요.</span>}
+                  {[fadeIn ? '처음 '+seconds(fitted.fadeIn)+' 동안 커져요' : '',
+                    fadeOut ? seconds(end-fitted.fadeOut)+'부터 '+seconds(end)+'까지 작아져요' : ''].filter(Boolean).join(' · ')}
+                </p>
+              </div>}
         </div>
         {duration>0 && length>0 && <p className="leading-relaxed text-slate-300">
           영상 {seconds(length)} · 음원 {seconds(duration)}<br/>
@@ -135,7 +200,7 @@ function Editor({script,apply,close}: Props & {close:()=>void}) {
     </div>
     <footer className="flex justify-end space-x-2 border-t border-line bg-ink-850 px-5 py-4">
       <button type="button" className="btn-ghost" onClick={close}>취소</button>
-      <button type="button" className="btn-primary" disabled={!!id && (!!issue || !duration)} onClick={save}>
+      <button type="button" className="btn-primary" disabled={!!id && (!!issue || !duration || !valid)} onClick={save}>
         <Check size={15}/>{id?'오디오 적용':'무음 적용'}
       </button>
     </footer>

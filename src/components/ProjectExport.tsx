@@ -160,6 +160,8 @@ async function render(clips:Clip[],ratio:string,signal:AbortSignal,progress:(s:S
     body.set('job',job); body.set('ratio',ratio);
     body.set('part',String(part)); body.set('last','1');
     body.set('volume',String(track.volume));
+    if(track.fadeIn)body.set('fadeIn',String(track.fadeIn));
+    if(track.fadeOut)body.set('fadeOut',String(track.fadeOut));
     body.set('audio',await audioBlob(track,signal),'track.bin');
     progress({message:'오디오를 포함한 MP4 만드는 중',done:count,count});
     const response=await fetch(endpoint,{method:'POST',headers,body,
@@ -168,6 +170,8 @@ async function render(clips:Clip[],ratio:string,signal:AbortSignal,progress:(s:S
     if(!response.ok || response.headers.get('X-Studio-Audio')!=='1' ||
       response.headers.get('content-type')?.split(';')[0]!=='video/mp4')
       throw Error('오디오를 합치지 못했어요. 개발 서버를 다시 시작하고 MP3 또는 WAV 파일로 시도해 주세요.');
+    if((track.fadeIn || track.fadeOut) && response.headers.get('X-Studio-Fades')!=='1')
+      throw Error('페이드 적용을 위해 개발 서버를 다시 시작한 뒤 내보내 주세요.');
     const result=await response.blob();
     if(!result.size)throw Error('완성된 MP4가 비어 있어요.');
     return result;

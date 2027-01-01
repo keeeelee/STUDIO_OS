@@ -89,7 +89,9 @@ async function finishProject(job,res,audioForm){
   if(uploads.length!==1||!file||typeof file.arrayBuffer!=='function'||!file.size||file.size>255*1024**2||
      typeof volume!=='string'||!/^(?:[1-9]\d?|100)$/.test(volume))throw Error('invalid audio')
   const frames=job.frames.reduce((a,b)=>a+b,0)
-  output=await addProjectAudio(job.dir,output,frames,file,Number(volume))
+  const fadeIn=readFade(audioForm,'fadeIn'),fadeOut=readFade(audioForm,'fadeOut')
+  output=await addProjectAudio(job.dir,output,frames,file,Number(volume),fadeIn,fadeOut)
+  if(fadeIn||fadeOut)res.setHeader('X-Studio-Fades','1')
   res.setHeader('X-Studio-Audio','1')
  }
  projects.delete(job.id)
@@ -97,9 +99,35 @@ async function finishProject(job,res,audioForm){
  res.writeHead(200,{'Content-Type':'video/mp4','Content-Length':(await stat(path)).size,'Cache-Control':'no-store'})
  await pipeline(createReadStream(path),res)
 }
-// One audio pass on the complete, captioned timeline. Keep the original video packets.
+function readFade(form,key){
+ const values=form.getAll(key)
+ if(!values.length)return 0
+ const raw=values[0]
+ if(values.length!==1||typeof raw!=='string'||!/^\d{1,15}(?:\.\d)?$/.test(raw)||
+    !Number.isSafeInteger(Number(raw)*10))throw Error('invalid fade duration')
+ return Number(raw)
+}
+// Measure decoded audio up to the project end. File metadata can include MP3 encoder padding.
+// The null sink keeps memory bounded and creates no extra audio files.
+async function fadeFilter(source,opts,samples,fadeIn,fadeOut){
+ const {stdout}=await run('ffmpeg',['-nostdin','-loglevel','error','-xerror',...source,
+  '-map','0:a:0','-af','aresample=48000,asetpts=N/SR/TB,atrim=end_sample='+samples,
+  '-c:a','pcm_s16le','-ar','48000','-nostats','-progress','pipe:1','-f','null','-'],opts)
+ const time=stdout.match(/^out_time_us=(\d+)\r?$/gm)?.at(-1)
+ const end=Math.min(samples,Math.round(Number(time?.split('=')[1])*48000/1e6))
+ if(!Number.isSafeInteger(end)||end<1)throw Error('empty audio')
+ // Match fitFades() in the browser, rounding only at the sample boundary.
+ const rate=Math.min(48000,end/(fadeIn+fadeOut))
+ const up=Math.round(fadeIn*rate)
+ const down=Math.min(end-up,Math.round(fadeOut*rate))
+ let filter=''
+ if(up)filter+=',afade=t=in:ss=0:ns='+up+':curve=tri'
+ if(down)filter+=',afade=t=out:ss='+(end-down)+':ns='+down+':curve=tri'
+ return filter
+}
+// Apply fades once to the complete, captioned timeline. Keep the original video packets.
 // 48 kHz / 24 fps = exactly 2,000 samples per output frame, including at part joins.
-async function addProjectAudio(dir,video,frames,file,volume){
+async function addProjectAudio(dir,video,frames,file,volume,fadeIn,fadeOut){
  const opts={cwd:dir,timeout:300000,windowsHide:true}
  const output='with-audio.mp4'
  const samples=frames*2000
@@ -107,7 +135,8 @@ async function addProjectAudio(dir,video,frames,file,volume){
  const source=['-protocol_whitelist','file','-format_whitelist','wav,mp3,mov,mp4,m4a,3gp,3g2,mj2,aac,flac,ogg,matroska,webm,aiff','-i','track.bin']
  const info=await run('ffprobe',['-v','error','-select_streams','a:0','-show_entries','stream=codec_type','-of','csv=p=0',...source],opts)
  if(info.stdout.trim()!=='audio')throw Error('no audio stream')
- const filter='aresample=48000,asetpts=N/SR/TB,volume='+(volume/100)+',apad=whole_len='+samples+',atrim=end_sample='+samples
+ const fades=fadeIn||fadeOut?await fadeFilter(source,opts,samples,fadeIn,fadeOut):''
+ const filter='aresample=48000,asetpts=N/SR/TB,volume='+(volume/100)+fades+',apad=whole_len='+samples+',atrim=end_sample='+samples
  await run('ffmpeg',['-nostdin','-loglevel','error','-xerror','-protocol_whitelist','file','-f','mov','-i',video,
   ...source,'-map','0:v:0','-map','1:a:0','-c:v','copy','-af',filter,
   '-c:a','aac','-ar','48000','-ac','2','-b:a','192k','-movflags','+faststart',output],opts)

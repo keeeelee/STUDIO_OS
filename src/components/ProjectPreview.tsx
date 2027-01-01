@@ -40,7 +40,7 @@ function player(host: HTMLDivElement, cuts: Cut[], main: { current: HTMLVideoEle
   let state = initial;
   let elapsed = 0, animation = 0, lastTick = 0, lastMove = 0;
   let disposed = false;
-  const newAudio = () => track ? timelineAudio(track, () => fail('audio')) : null;
+  const newAudio = () => track ? timelineAudio(track, total / fps, () => fail('audio')) : null;
   let sound = newAudio();
   function publish(changes: Partial<View>) {
     if (disposed) return;

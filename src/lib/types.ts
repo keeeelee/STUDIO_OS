@@ -127,7 +127,7 @@ export interface ScriptScene {
 }
 
 export interface ScriptContent {
-  projectAudio?: { assetId: string; volume: number };
+  projectAudio?: { assetId: string; volume: number; fadeIn?: number; fadeOut?: number };
   captions?: boolean;
   scenes: ScriptScene[];
 }
