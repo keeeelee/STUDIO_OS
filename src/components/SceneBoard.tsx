@@ -1,3 +1,6 @@
+import { CaptionLayer } from './ScriptCaptions';
+import { appendCaptions, sceneCaptions, verifyCaptions } from '@/lib/captions';
+import type { ScriptBlock } from '@/lib/types';
 import ExportCheck, { type ExportMedia } from './ExportCheck';
 import { FramePool, TimelineFrame } from './TimelineFrame';
 import { memo, useCallback, useMemo, useEffect, useRef, useState } from 'react';
@@ -6,7 +9,7 @@ import type { ScriptShot, MediaAsset } from '@/lib/types';
 import { createMediaSignedUrl } from '@/lib/media';
 
 type Asset = Pick<MediaAsset, 'id' | 'storage_path' | 'media_type'>;
-type Props = { media:ExportMedia; onLocate:(shotId:string)=>void; ratio:string; change:(shots:ScriptShot[])=>void; shots: ScriptShot[]; assets: Asset[]; sceneNumber: number };
+type Props = { captionBlocks?:ScriptBlock[]; media:ExportMedia; onLocate:(shotId:string)=>void; ratio:string; change:(shots:ScriptShot[])=>void; shots: ScriptShot[]; assets: Asset[]; sceneNumber: number };
 const cut=(s:ScriptShot)=>s.trim && s.trim.videoId===s.videoId?s.trim:undefined;
 const lengthOf = (shot: ScriptShot) => cut(shot)?cut(shot)!.end-cut(shot)!.start: shot.seconds && shot.seconds > 0 ? shot.seconds : 5;
 const seconds = (n: number) => Number(n.toFixed(1)) + '초';
@@ -45,7 +48,7 @@ function moveVideo(v:HTMLVideoElement|null,t:number) {
   }
 }
 
-function Player({ ratio, change, shots, assets, sceneNumber, total, close, media, onLocate }: Props & {total:number; close:()=>void}) {
+function Player({ captionBlocks, ratio, change, shots, assets, sceneNumber, total, close, media, onLocate }: Props & {total:number; close:()=>void}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const track = useRef<HTMLDivElement>(null);
@@ -70,6 +73,11 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close, media
   const offset=lengths.slice(0,index).reduce((sum,n)=>sum+n,0);
   const span=Number((total-saved+duration).toFixed(6));
   const position=clamp(offset+elapsed,0,span);
+  const sceneTotal=lengths.reduce((n,t)=>n+Math.round(t*24),0);
+  const trackText=useMemo(()=>sceneCaptions(captionBlocks??[],sceneTotal,ratio),[captionBlocks,sceneTotal,ratio]);
+  const captionFrame=lengths.slice(0,index).reduce((n,t)=>n+Math.round(t*24),0)
+    + Math.min(Math.round(duration*24)-1,Math.floor(elapsed*24+1e-5));
+  const screen=ratio==='16:9'?16/9:ratio==='9:16'?9/16:1;
   const {paths,ids,missing}=useMemo(()=>{
     const used=new Set(shots.flatMap(s=>[s.videoId,s.imageId]));
     const entries=assets.filter(f=>used.has(f.id));
@@ -223,7 +231,10 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close, media
         if(size>255*1024**2)throw Error('합계 255MB 이하만 가능합니다.');
         form.append('clip',blob,i+'.mp4');
       }
+      const subtitleBytes=await appendCaptions(form,trackText.cues,ratio,0,sceneTotal);
+      if(size+subtitleBytes>255*1024**2)throw Error('자막을 포함한 용량이 255MB를 넘어요. 프로젝트 MP4 내보내기를 이용해 주세요.');
       const result=await fetch('/studio-export',{method:'POST',headers:{'X-Studio':'export'},body:form});
+      verifyCaptions(subtitleBytes,result);
       if(!result.ok||result.headers.get('content-type')!=='video/mp4')
         throw Error(result.status===500||result.status===409?await result.text():'로컬 개발 서버를 다시 실행하세요.');
       const link=document.createElement('a');
@@ -251,8 +262,9 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close, media
       <Clapperboard size={18} className="text-accent hidden sm:block"/>
       <h3 className="font-semibold text-sm">씬 {sceneNumber} · 스토리보드</h3>
       <span className="text-xs text-slate-400 hidden sm:inline">{ratio}　{shots.length}쇼트</span>
+      {!!trackText.cues.length && <span className="text-xs text-accent">대본 자막</span>}
       <ExportCheck shots={shots} ratio={ratio} sceneNumber={sceneNumber} total={total}
-        media={media} missing={missing} disabled={lock||shots.length>30} exporting={exporting}
+        media={media} missing={missing} disabled={lock||!!trackText.error||shots.length>30} exporting={exporting}
         onLocate={id=>{
           if(lock || !shots.some(s=>s.id===id))return;
           dismiss();
@@ -264,10 +276,15 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close, media
     <div className="p-3 sm:p-5 space-y-4 text-xs">
       {media.error ? <p className="text-rose-300">{media.error}</p>
         : !media.pending && missing.length>0 && <p className="text-amber-300">영상이 필요한 쇼트 {missing.join(', ')} · MP4 내보내기에서 확인할 수 있어요.</p>}
+      {trackText.error && <p role="alert" className="text-rose-300">{trackText.error}</p>}
       {shots.length>30 && <p className="text-amber-300">MP4는 최대 30쇼트까지 내보낼 수 있습니다.</p>}
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0 flex flex-col">
-          <div className="relative flex-1 min-h-[clamp(230px,38vh,460px)] grid place-items-center rounded-xl bg-black overflow-hidden">
+          <div className="relative flex-1 min-h-[clamp(230px,38vh,460px)] grid place-items-center rounded-xl bg-black overflow-hidden"
+            style={trackText.cues.length?{containerType:'size'}:undefined}>
+            <div className="absolute h-full w-full grid place-items-center" style={trackText.cues.length ? {
+              width:'min(100%, '+(screen*100)+'cqh)',height:'min(100%, '+(100/screen)+'cqw)'
+            }:{width:'100%',height:'100%'}}>
             {clip ? <video key={shot.id} ref={video} className="absolute w-full h-full object-contain" muted playsInline preload="auto"
               src={clip} onLoadedMetadata={e=>{
                 const v=e.currentTarget;
@@ -278,6 +295,8 @@ function Player({ ratio, change, shots, assets, sceneNumber, total, close, media
               : url ? <img key={shot.id} src={url} className="absolute w-full h-full object-contain" alt={shot.description}
                   onLoad={()=>setReady(true)} onError={e=>void recover(shot.imageId!,e.currentTarget)}/>
               : !loading && <span className="text-slate-400">{shot.imageId || shot.videoId ? '미디어를 불러올 수 없습니다' : '미디어 미지정'}</span>}
+            {!loading && !!url && <CaptionLayer cues={trackText.cues} frame={captionFrame} ratio={ratio}/>}
+            </div>
             {loading && <span className="relative text-sm">불러오는 중…</span>}
             {shot.videoId && clip==='' && still && <span className="absolute bottom-2 bg-black/80 p-1">영상 재생 불가 · 기준 이미지로 대체</span>}
             {playError && <span className="absolute bottom-2 bg-black/80 p-1 text-amber-300">재생을 다시 눌러 주세요.</span>}

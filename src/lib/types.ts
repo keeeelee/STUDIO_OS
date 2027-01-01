@@ -98,6 +98,7 @@ export type ScriptBlock =
   | {
       id: string;
       type: 'dialogue';
+      caption?: { hidden?: boolean; range?: [number, number, number] };
       character: string;
       text: string;
       direction?: string;
@@ -126,6 +127,7 @@ export interface ScriptScene {
 }
 
 export interface ScriptContent {
+  captions?: boolean;
   scenes: ScriptScene[];
 }
 

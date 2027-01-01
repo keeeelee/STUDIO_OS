@@ -1,4 +1,5 @@
 
+import ScriptCaptions from '@/components/ScriptCaptions';
 import ProjectExport from '@/components/ProjectExport';
 import ShotList, { ShotProgress, useShotMedia } from '@/components/ShotList';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -1212,7 +1213,9 @@ onClick={() => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <ProjectExport key={script.id} title={project.title} ratio={project.aspect_ratio??'1:1'}
+          <ScriptCaptions key={'captions-' + script.id} content={script.content}
+            ratio={project.aspect_ratio ?? '1:1'} apply={updateContent}/>
+          <ProjectExport captions={script.content.captions} key={script.id} title={project.title} ratio={project.aspect_ratio??'1:1'}
             scenes={script.content.scenes} media={shotMedia}
             locate={(sceneId,shotId)=>{
               setExpandedScenes(ids=>ids.includes(sceneId)?ids:[...ids,sceneId]);
@@ -1512,7 +1515,7 @@ onClick={() => {
                         </button>
                       </div>
                     </div>
-                    <ShotList jump={exportJump?.sceneId===scene.id ? {shotId:exportJump.shotId,done:()=>setExportJump(null)} : undefined} ratio={project.aspect_ratio??'1:1'} scene={scene} scriptId={script?.id} media={shotMedia}
+                    <ShotList captions={script.content.captions} jump={exportJump?.sceneId===scene.id ? {shotId:exportJump.shotId,done:()=>setExportJump(null)} : undefined} ratio={project.aspect_ratio??'1:1'} scene={scene} scriptId={script?.id} media={shotMedia}
                       change={shots => updateScene(scene.id, { shots })} />
                   </div>
                 )}

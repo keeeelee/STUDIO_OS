@@ -84,7 +84,8 @@ export function ShotProgress({scene,media,ratio}:{scene:ScriptScene;media:Return
   </span>;
 }
 
-export default function ShotList({scene, media, change, scriptId,ratio,jump}: {
+export default function ShotList({scene, media, change, scriptId,ratio,jump,captions}: {
+  captions?: boolean;
   jump?: {shotId:string; done:()=>void};
   ratio:string;
   scriptId?:string;
@@ -157,7 +158,7 @@ export default function ShotList({scene, media, change, scriptId,ratio,jump}: {
         projectId={media.projectId} scriptId={scriptId} scene={scene} ratio={ratio}
         assets={media.assets} disabled={media.pending || !!media.error}
       />}
-      {shots.length > 0 && <SceneBoard onLocate={locateShot} media={media} ratio={ratio} change={change} shots={shots} assets={media.assets} sceneNumber={scene.scene_number}/>}
+      {shots.length > 0 && <SceneBoard captionBlocks={captions ? scene.blocks : undefined} onLocate={locateShot} media={media} ratio={ratio} change={change} shots={shots} assets={media.assets} sceneNumber={scene.scene_number}/>}
       <button type="button" className="btn-secondary flex items-center gap-1" onClick={addShot}><Plus size={14}/>쇼트 추가</button>
     </div>
     {shots.length > 0 && media.error && <p className="text-rose-400">{media.error}</p>}

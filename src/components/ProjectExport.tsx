@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { appendCaptions, sceneCaptions, verifyCaptions, type Cue } from '@/lib/captions';
 import ProjectPreview from './ProjectPreview';
 import { AlertTriangle, ArrowRight, Check, Clapperboard, Download, Loader2, Play, X } from 'lucide-react';
 import { createMediaSignedUrl } from '@/lib/media';
@@ -6,6 +7,7 @@ import type { ScriptScene } from '@/lib/types';
 import { exportReport, type ExportMedia } from './ExportCheck';
 
 type Props = {
+  captions?: boolean;
   title: string;
   ratio: string;
   scenes: ScriptScene[];
@@ -18,7 +20,9 @@ const seconds=(frames:number)=>Number((frames/24).toFixed(2))+'초';
 const number=(value:number)=>String(value).padStart(2,'0');
 
 // The script arrays are the edit order, including collapsed scenes.
-export function projectPlan({ scenes, media, ratio }:Pick<Props,'scenes'|'media'|'ratio'>) {
+export function projectPlan({ scenes, media, ratio, captions }:Pick<Props,'scenes'|'media'|'ratio'|'captions'>) {
+  const cues:Cue[]=[];
+  let offset=0, captionError='';
   const paths=new Map(media.assets.filter(a=>a.media_type==='video' && a.storage_path).map(a=>[a.id,a.storage_path]));
   const clips:Clip[]=[];
   const empty:number[]=[];
@@ -42,14 +46,20 @@ export function projectPlan({ scenes, media, ratio }:Pick<Props,'scenes'|'media'
       frames+=Math.round(length*24);
       if(path)clips.push({label,path,start,length,sceneId:scene.id,shotId:s.id,description:s.description});
     });
+    if(captions && frames>0){
+      const track=sceneCaptions(scene.blocks??[],frames,ratio,offset);
+      if(track.error&&!captionError)captionError='씬 '+scene.scene_number+' · '+track.error;
+      for(const cue of track.cues)cues.push(cue);
+    }
+    offset+=frames;
     return [{id:scene.id,number:scene.scene_number,count:shots.length,frames,issues}];
   });
   const issues=groups.flatMap(g=>g.issues);
-  return {clips,groups,empty,frames:groups.reduce((sum,g)=>sum+g.frames,0),
+  return {clips,groups,empty,cues,captionError,frames:groups.reduce((sum,g)=>sum+g.frames,0),
     count:groups.reduce((sum,g)=>sum+g.count,0),
-    blocked:!!media.error || !clips.length || issues.some(i=>i.required),
+    blocked:!!captionError || !!media.error || !clips.length || issues.some(i=>i.required),
     waiting:media.pending || issues.some(i=>i.waiting),
-    review:!!(issues.length||empty.length)};
+    review:!!(issues.length||empty.length||cues.length)};
 }
 export type Plan=ReturnType<typeof projectPlan>;
 
@@ -67,13 +77,14 @@ function saveFile(blob:Blob,title:string){
 const endpoint='/studio-project-export';
 const headers={'X-Studio':'export'};
 const maxBytes=255*1024**2;
-async function render(clips:Clip[],ratio:string,signal:AbortSignal,progress:(s:Status)=>void){
+async function render(clips:Clip[],ratio:string,signal:AbortSignal,progress:(s:Status)=>void,cues:Cue[]){
+  let frameOffset=0;
   const job=crypto.randomUUID();
   let part=0,bytes=0,done=0;
   const count=clips.length;
   const batch:{clip:Clip;blob:Blob}[]=[];
   const cache=new Map<string,Blob>();
-  async function send(last:boolean){
+  async function send(last:boolean):Promise<Blob|undefined>{
     const body=new FormData();
     body.set('job',job); body.set('ratio',ratio);
     body.set('part',String(part)); body.set('last',last?'1':'0');
@@ -82,6 +93,17 @@ async function render(clips:Clip[],ratio:string,signal:AbortSignal,progress:(s:S
     const first=batch[0].clip.label,end=batch[batch.length-1].clip.label;
     const span=first===end ? first : first+' ~ '+end;
     progress({message:last?'최종 MP4 만드는 중':'영상 변환 중 · '+span,done:done+batch.length,count});
+    const partFrames=batch.reduce((n,it)=>n+Math.round(it.clip.length*24),0);
+    const subtitleBytes=await appendCaptions(body,cues,ratio,frameOffset,partFrames);
+    if(bytes+subtitleBytes>maxBytes){
+      if(batch.length<2)throw Error(span+' 자막 포함 용량이 255MB를 넘어요.');
+      const rest=batch.splice(Math.floor(batch.length/2));
+      bytes=batch.reduce((n,item)=>n+item.blob.size,0);
+      await send(false);
+      batch.push(...rest);
+      bytes=rest.reduce((n,item)=>n+item.blob.size,0);
+      return send(last);
+    }
     const r=await fetch(endpoint,{method:'POST',headers,body,
       signal:AbortSignal.any([signal,AbortSignal.timeout(720000)])});
     const type=r.headers.get('content-type')?.split(';')[0];
@@ -90,6 +112,8 @@ async function render(clips:Clip[],ratio:string,signal:AbortSignal,progress:(s:S
       if(r.status===500)throw Error(span+' 처리 실패. 채택 영상과 편집 구간, FFmpeg 설치를 확인해 주세요.');
       throw Error('STUDIO OS 개발 서버를 다시 실행하고 시도해 주세요.');
     }
+    verifyCaptions(subtitleBytes,r);
+    frameOffset+=partFrames;
     done+=batch.length;
     batch.length=0; bytes=0; cache.clear();
     if(last){
@@ -160,7 +184,7 @@ export default function ProjectExport(props:Props){
     running.current=controller;
     setError('');
     try{
-      const file=await render(plan.clips,ratio,controller.signal,setStatus);
+      const file=await render(plan.clips,ratio,controller.signal,setStatus,plan.cues);
       if(!controller.signal.aborted){saveFile(file,title);setOpen(false);}
     }catch(e){
       if(!controller.signal.aborted)setError(e instanceof DOMException && e.name==='TimeoutError' ?
@@ -185,7 +209,7 @@ export default function ProjectExport(props:Props){
     setPreview(snapshot);
     if(snapshot.blocked)setOpen(true);
   }
-  const plan=open?(preview??projectPlan(props)):null;
+  const plan=useMemo(()=>open?(preview??projectPlan(props)):null,[open,preview,props]);
   const hasShots=scenes.some(s=>s.shots?.length);
   return <>
     <button type="button" className="btn-ghost" onClick={showPreview} aria-haspopup="dialog"
@@ -215,6 +239,7 @@ export default function ProjectExport(props:Props){
         <div className="flex flex-wrap items-center gap-y-1 bg-ink-850 px-5 py-3 text-xs text-slate-300">
           <b className="mr-3 text-accent">{plan.groups.length}개 씬 · {plan.count}컷</b>
           <span className="mr-2">예상 {seconds(plan.frames)}</span>
+          {!!plan.cues.length && <span className="mr-2 text-accent">대본 자막 포함 · {plan.cues.length}개</span>}
           <span className="ml-auto">{ratio} · 24fps · 무음</span>
         </div>
         {status ? <div role="status" className="space-y-3 p-5">
@@ -250,8 +275,8 @@ export default function ProjectExport(props:Props){
             </div>)}
           </div>
           <footer className="space-y-3 border-t border-line bg-ink-850 px-5 py-4">
-            <p role={error||media.error?'alert':'status'} className={'text-xs leading-relaxed '+(error||media.error?'text-rose-300':'text-slate-300')}>
-              {error || media.error || (plan.blocked?'표시된 쇼트의 채택 영상과 재생 구간을 확인해 주세요.':
+            <p role={error||media.error||plan.captionError?'alert':'status'} className={'text-xs leading-relaxed '+(error||media.error||plan.captionError?'text-rose-300':'text-slate-300')}>
+              {error || media.error || plan.captionError || (plan.blocked?'표시된 쇼트의 채택 영상과 재생 구간을 확인해 주세요.':
                 plan.waiting?'영상 정보를 확인하고 있어요.':plan.groups.some(g=>g.issues.length)?
                 '현재 채택 영상과 편집 구간을 사용합니다. 화면비가 다르면 검은 여백이 생길 수 있어요.':
                 '위 순서대로 한 개의 MP4 파일을 만듭니다.')}

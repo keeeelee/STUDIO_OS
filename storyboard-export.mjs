@@ -8,6 +8,32 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 const run=promisify(execFile)
 let busy=false
+// Timings are strictly increasing frame indices. No user text or filenames reach FFmpeg.
+async function captionInput(form,dir,ratio,frames,input,args,filters){
+ const files=form.getAll('caption'),raw=form.get('captionStarts')
+ if(!files.length && raw===null)return false
+ if(!files.length||files.length>frames||typeof raw!=='string'||raw.length>1024*1024)throw Error('invalid caption count')
+ const starts=JSON.parse(raw)
+ if(!Array.isArray(starts)||starts.length!==files.length||starts[0]!==0)throw Error('invalid caption data')
+ const [w,h]=ratio==='16:9'?[1920,270]:ratio==='9:16'?[1080,384]:[960,216]
+ const list=[]
+ for(const [i,file] of files.entries()){
+  const begin=starts[i],end=starts[i+1]??frames
+  if(!Number.isSafeInteger(begin)||!Number.isSafeInteger(end)||begin<0||begin>=end||end>frames||
+     !file||file.type!=='image/png'||file.size<33||file.size>4*1024**2)throw Error('invalid caption')
+  const data=Buffer.from(await file.arrayBuffer())
+  if(data.toString('hex',0,8)!=='89504e470d0a1a0a'||data.toString('ascii',12,16)!=='IHDR'||
+     data.readUInt32BE(16)!==w||data.readUInt32BE(20)!==h)throw Error('bad caption image')
+  const name='sub'+i+'.png'
+  await writeFile(join(dir,name),data)
+  list.push('file '+name+'\nduration '+((end-begin)/24).toFixed(6)+'\n')
+ }
+ await writeFile(join(dir,'captions.txt'),list.join(''))
+ args.push('-threads','1','-protocol_whitelist','file','-f','concat','-safe','1','-i','captions.txt')
+ filters.push('['+input+':v]settb=1/24,format=yuva420p[subs]')
+ filters.push('[picture][subs]overlay=0:H-h:repeatlast=1:format=yuv420[out]')
+ return true
+}
 // Only encoded parts survive between requests. Paths are generated locally.
 const projects=new Map()
 async function discard(job){
@@ -91,7 +117,7 @@ export default {
     if(!clips.length||clips.length>30||cuts.length!==clips.length)throw Error('shots')
     dir=await mkdtemp(join(tmpdir(),'studio-'))
     const args=['-nostdin','-loglevel','error'],filters=[]
-    if(project)args.push('-filter_complex_threads','2')
+    if(project||form.has('caption'))args.push('-filter_complex_threads','2')
     let frames=0
     for(const [i,file] of clips.entries()){
      const [start,length]=cuts[i]
@@ -103,7 +129,12 @@ export default {
      args.push('-protocol_whitelist','file','-f','mov','-ss',String(start),'-i',i+'.mp4')
      filters.push('['+i+':v]setpts=PTS-STARTPTS,fps=24,scale='+sizeOut+':force_original_aspect_ratio=decrease,pad='+sizeOut+':(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration='+length+',trim=end_frame='+n+',setpts=PTS-STARTPTS[v'+i+']')
     }
-    filters.push(clips.map((_,i)=>'[v'+i+']').join('')+'concat=n='+clips.length+':v=1:a=0,settb=1/24,setpts=N[out]')
+    const subtitled=form.has('caption')||form.has('captionStarts')
+    filters.push(clips.map((_,i)=>'[v'+i+']').join('')+'concat=n='+clips.length+':v=1:a=0,settb=1/24,setpts=N'+(subtitled?'[picture]':'[out]'))
+    if(subtitled){
+     await captionInput(form,dir,ratio,frames,clips.length,args,filters)
+     res.setHeader('X-Studio-Captions','1')
+    }
     const opts={cwd:dir,timeout:300000,windowsHide:true}
     await run('ffmpeg',[...args,'-filter_complex',filters.join(';'),'-map','[out]','-an','-r','24','-c:v','libx264','-preset','veryfast','-crf','17','-movflags','+faststart','scene.mp4'],opts)
     const check=await run('ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=nb_frames','-of','csv=p=0','scene.mp4'],opts)

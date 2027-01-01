@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, ChevronLeft, ChevronRight, Film, Loader2, Pause, Play, RotateCcw, X } from 'lucide-react';
 import { createMediaSignedUrl } from '@/lib/media';
+import { CaptionLayer } from './ScriptCaptions';
 import { FramePool, TimelineFrame } from './TimelineFrame';
 import type { Plan } from './ProjectExport';
 
@@ -319,6 +320,7 @@ export default function ProjectPreview({ plan, title, ratio, close, locate }: Pr
       <Film className="mr-2.5 shrink-0 text-accent" size={18}/>
       <h2 id="full-preview-title" className="shrink-0 text-sm font-semibold">프로젝트 전체 미리보기</h2>
       <span className="ml-3 mr-2 min-w-0 truncate text-xs text-slate-400">{title}</span>
+      {!!plan.cues.length && <span className="shrink-0 text-xs text-accent">대본 자막</span>}
       <span className="ml-auto mr-3 hidden shrink-0 text-xs text-slate-400 sm:inline">{ratio}　24fps　무음</span>
       <button type="button" className={control + ' ml-auto sm:ml-0'} aria-label="미리보기 닫기" onClick={close}><X size={18}/></button>
     </header>
@@ -330,6 +332,7 @@ export default function ProjectPreview({ plan, title, ratio, close, locate }: Pr
               style={{ maxWidth: 'min(' + 52 * width + 'vh, ' + 510 * width + 'px)' }}>
               <div style={{ paddingTop: 100 / width + '%' }}/>
               <div ref={host} className="absolute left-0 top-0 h-full w-full" aria-hidden="true"/>
+              {!loading && !error && <CaptionLayer cues={plan.cues} frame={Math.min(frame,total-1)} ratio={ratio}/>}
               <button type="button" className="absolute left-0 top-0 h-full w-full focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
                 aria-label={error ? '영상 다시 불러오기' : playing ? '화면에서 일시정지' : '화면에서 재생'} onClick={toggle}/>
               {loading && !error && <span role="status" className="pointer-events-none absolute left-0 top-0 h-full w-full grid place-items-center">
