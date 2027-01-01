@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, Check, Clapperboard, Download, Loader2, X } from 'lucide-react';
+import ProjectPreview from './ProjectPreview';
+import { AlertTriangle, ArrowRight, Check, Clapperboard, Download, Loader2, Play, X } from 'lucide-react';
 import { createMediaSignedUrl } from '@/lib/media';
 import type { ScriptScene } from '@/lib/types';
 import { exportReport, type ExportMedia } from './ExportCheck';
@@ -11,7 +12,7 @@ type Props = {
   media: ExportMedia & { assets: { id:string; media_type:string; storage_path:string }[] };
   locate: (sceneId:string, shotId:string)=>void;
 };
-type Clip = { label:string; path:string; start:number; length:number };
+type Clip = { label:string; path:string; start:number; length:number; sceneId:string; shotId:string; description:string };
 type Status = { message:string; done:number; count:number };
 const seconds=(frames:number)=>Number((frames/24).toFixed(2))+'초';
 const number=(value:number)=>String(value).padStart(2,'0');
@@ -39,7 +40,7 @@ export function projectPlan({ scenes, media, ratio }:Pick<Props,'scenes'|'media'
         return;
       }
       frames+=Math.round(length*24);
-      if(path)clips.push({label,path,start,length});
+      if(path)clips.push({label,path,start,length,sceneId:scene.id,shotId:s.id,description:s.description});
     });
     return [{id:scene.id,number:scene.scene_number,count:shots.length,frames,issues}];
   });
@@ -50,7 +51,7 @@ export function projectPlan({ scenes, media, ratio }:Pick<Props,'scenes'|'media'
     waiting:media.pending || issues.some(i=>i.waiting),
     review:!!(issues.length||empty.length)};
 }
-type Plan=ReturnType<typeof projectPlan>;
+export type Plan=ReturnType<typeof projectPlan>;
 
 function saveFile(blob:Blob,title:string){
   const base=title.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_').trim().slice(0,100) || 'STUDIO_OS';
@@ -137,6 +138,7 @@ async function render(clips:Clip[],ratio:string,signal:AbortSignal,progress:(s:S
 
 export default function ProjectExport(props:Props){
   const {title,ratio,scenes,media,locate}=props;
+  const [preview,setPreview]=useState<Plan|null>(null);
   const [open,setOpen]=useState(false);
   const [status,setStatus]=useState<Status|null>(null);
   const [error,setError]=useState('');
@@ -151,7 +153,7 @@ export default function ProjectExport(props:Props){
     el.showModal();
     return ()=>{el.close();document.body.style.overflow=previous;};
   },[open]);
-  function close(){if(!running.current)setOpen(false);}
+  function close(){if(!running.current){setOpen(false);setPreview(null);}}
   async function start(plan:Plan){
     if(running.current||plan.blocked||plan.waiting)return;
     const controller=new AbortController();
@@ -176,9 +178,23 @@ export default function ProjectExport(props:Props){
     const p=projectPlan(props);
     if(!p.review && !p.blocked && !p.waiting)void start(p);
   }
-  const plan=open?projectPlan(props):null;
+  function showPreview(){
+    if(open||preview||running.current||media.pending)return;
+    const snapshot=projectPlan(props);
+    setError('');
+    setPreview(snapshot);
+    if(snapshot.blocked)setOpen(true);
+  }
+  const plan=open?(preview??projectPlan(props)):null;
   const hasShots=scenes.some(s=>s.shots?.length);
   return <>
+    <button type="button" className="btn-ghost" onClick={showPreview} aria-haspopup="dialog"
+      disabled={!hasShots || media.pending || !!status}
+      title={hasShots?'채택한 영상을 대본 순서대로 연속 재생':'쇼트를 추가하면 미리 볼 수 있어요.'}>
+      <Play size={15}/>전체 미리보기
+    </button>
+    {preview && !preview.blocked && <ProjectPreview plan={preview} title={title} ratio={ratio} close={close}
+      locate={(sceneId,shotId)=>{close();locate(sceneId,shotId);}}/>}
     <button type="button" className="btn-ghost" onClick={request} aria-haspopup="dialog"
       disabled={!hasShots || media.pending || !!status}
       title={!hasShots?'쇼트를 추가하면 프로젝트를 내보낼 수 있어요.':'대본 순서대로 전체 쇼트를 무음 MP4로 저장'}>
@@ -191,7 +207,7 @@ export default function ProjectExport(props:Props){
         <header className="flex items-start space-x-3 border-b border-line px-5 py-4">
           <Clapperboard size={18} className="mt-0.5 shrink-0 text-accent"/>
           <div className="min-w-0 flex-1">
-            <h2 id="project-export-title" className="text-sm font-semibold">{status?'프로젝트 MP4 내보내는 중':'프로젝트 MP4 내보내기 전 점검'}</h2>
+            <h2 id="project-export-title" className="text-sm font-semibold">{preview?'프로젝트 미리보기 전 점검':status?'프로젝트 MP4 내보내는 중':'프로젝트 MP4 내보내기 전 점검'}</h2>
             <p className="mt-1 truncate text-xs text-slate-400">{title}</p>
           </div>
           {!status && <button type="button" aria-label="닫기" onClick={close} className="p-1 text-slate-400 hover:text-white"><X size={17}/></button>}
